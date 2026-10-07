@@ -4,6 +4,7 @@ import { Board } from "./Board.tsx";
 import { IssuePage } from "./IssuePage.tsx";
 import { Problem } from "./Problem.tsx";
 import { Queue } from "./Queue.tsx";
+import { RunPage } from "./RunPage.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 /** The selected target's area: tabs, then the board, your queue, or one issue. */
@@ -12,12 +13,15 @@ export function TargetArea({
   place,
   go,
   version,
+  runSignal,
 }: {
   target: TargetView | null;
   place: Place;
   go: (p: Place) => void;
   /** Changes when the backlog changed on disk. */
   version: number;
+  /** Changes when any run changed. */
+  runSignal: number;
 }) {
   const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
   const ready = !!target?.reachable && target.contract?.state === "valid";
@@ -47,6 +51,8 @@ export function TargetArea({
 
   const queueCount = plan.state === "ready" ? plan.data.yourQueue.length : null;
   const at = (view: Place["view"]): Place => ({ target: target.name, view, issue: null });
+  // Run buttons show only when nothing is running on this target.
+  const canRun = !target.activeRun;
 
   return (
     <main className="main" aria-labelledby="target-title">
@@ -66,18 +72,26 @@ export function TargetArea({
         )}
       </header>
 
-      {!ready ? (
+      {place.run ? (
+        <RunPage
+          runId={place.run}
+          plan={plan.state === "ready" ? plan.data : null}
+          signal={runSignal}
+          back={{ ...place, run: null }}
+          go={go}
+        />
+      ) : !ready ? (
         <NotReady target={target} />
       ) : plan.state === "loading" ? (
         <p className="empty">Reading the backlog…</p>
       ) : plan.state === "error" ? (
         <Problem title="The backlog can't be read" errors={plan.errors} />
       ) : place.issue ? (
-        <IssuePage target={target.name} path={place.issue} plan={plan.data} back={at(place.view)} go={go} version={version} />
+        <IssuePage target={target.name} path={place.issue} plan={plan.data} back={at(place.view)} go={go} version={version} canRun={canRun} />
       ) : place.view === "queue" ? (
         <Queue target={target.name} plan={plan.data} go={go} />
       ) : (
-        <Board target={target.name} plan={plan.data} go={go} />
+        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} />
       )}
     </main>
   );

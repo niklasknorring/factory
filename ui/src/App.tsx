@@ -12,6 +12,7 @@ export function App() {
   // Bumped when the selected target's backlog changes on disk; views refetch on it.
   const [version, setVersion] = useState(0);
   const [targetsVersion, setTargetsVersion] = useState(0);
+  const [runSignal, setRunSignal] = useState(0);
 
   useEffect(() => {
     load<TargetView[]>("/api/targets").then((t) =>
@@ -23,6 +24,10 @@ export function App() {
   const live = useLive((e) => {
     if (e.type === "targets-changed" || e.type === "resync") setTargetsVersion((v) => v + 1);
     if (e.type === "resync" || (e.type === "backlog-changed" && e.target === place.target)) setVersion((v) => v + 1);
+    if (e.type === "resync" || e.type === "run-changed") {
+      setRunSignal((n) => n + 1);
+      setTargetsVersion((v) => v + 1);
+    }
   });
 
   // Default to the first usable target once the list arrives.
@@ -36,8 +41,8 @@ export function App() {
 
   return (
     <div className="shell">
-      <Rail targets={targets} live={live} selected={place.target} onSelect={(name) => go({ target: name, view: "board", issue: null })} />
-      <TargetArea target={target} place={place} go={go} version={version} />
+      <Rail targets={targets} live={live} selected={place.target} go={go} />
+      <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} />
     </div>
   );
 }

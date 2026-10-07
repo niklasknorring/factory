@@ -3,6 +3,9 @@ import { join } from "node:path";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { EventBus } from "./events.ts";
+import type { Runner } from "../driver/runner.ts";
+import type { Phase, Run, StoredEvent, TraceStore } from "../driver/trace.ts";
+import { requestGuard } from "./guard.ts";
 import type { FactoryConfig } from "./config.ts";
 import { loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
@@ -16,13 +19,20 @@ export type TargetView = {
   reachable: boolean;
   /** Absent when the folder itself is not reachable. */
   contract?: ContractView;
+  activeRun?: { id: string; issue: string };
 };
+
+export type RunView = { run: Run; phases: Phase[] };
+export type RunEvents = { events: StoredEvent[] };
+
+export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore };
 
 export type IssueDetail = { issue: PlannedIssue; markdown: string };
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, bus?: EventBus) {
+export function createApp(config: FactoryConfig, { bus, runner, trace }: AppDeps = {}) {
   const app = new Hono();
+  app.use("/api/*", requestGuard());
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
@@ -34,7 +44,8 @@ export function createApp(config: FactoryConfig, bus?: EventBus) {
         if (!reachable) return { name: t.name, path: t.path, reachable };
         const s = loadContract(t.path);
         const contract: ContractView = s.state === "invalid" ? { state: "invalid", errors: s.errors } : { state: s.state };
-        return { name: t.name, path: t.path, reachable, contract };
+        const active = trace?.activeRun(t.name);
+        return { name: t.name, path: t.path, reachable, contract, ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}) };
       }),
     ),
   );
@@ -57,6 +68,35 @@ export function createApp(config: FactoryConfig, bus?: EventBus) {
   app.get("/api/targets/:name/backlog", (c) => {
     const b = backlogOf(c.req.param("name"));
     return b.ok ? c.json(b.plan) : c.json({ errors: b.errors }, b.status);
+  });
+
+  app.post("/api/targets/:name/runs", async (c) => {
+    if (!runner || !trace) return c.json({ errors: ["this server was started without a runner"] }, 503);
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown } | null;
+    if (typeof body?.issue !== "string") return c.json({ errors: ['send {"issue": "<path>"}'] }, 400);
+    const b = backlogOf(c.req.param("name"));
+    if (!b.ok) return c.json({ errors: b.errors }, b.status);
+    const issue = b.plan.issues.find((i) => i.path === body.issue);
+    if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
+    if (issue.pick.state !== "pickable") return c.json({ errors: [`${issue.path} can't run now (${issue.pick.state})`] }, 409);
+    if (runner.isActive(b.target.name)) return c.json({ errors: [`a run is already active on ${b.target.name}`] }, 409);
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
+    const { run } = runner.start({ target: b.target, contract: contract.contract, issue });
+    return c.json({ run }, 201);
+  });
+
+  app.get("/api/runs/:id", (c) => {
+    const run = trace?.getRun(c.req.param("id"));
+    if (!run) return c.json({ errors: [`no run ${c.req.param("id")}`] }, 404);
+    return c.json({ run, phases: trace!.phases(run.id) } satisfies RunView);
+  });
+
+  app.get("/api/runs/:id/events", (c) => {
+    const run = trace?.getRun(c.req.param("id"));
+    if (!run) return c.json({ errors: [`no run ${c.req.param("id")}`] }, 404);
+    const after = Number(c.req.query("after") ?? 0) || 0;
+    return c.json({ events: trace!.events(run.id, after) } satisfies RunEvents);
   });
 
   // Only paths the backlog glob matched are served, so this cannot read arbitrary files.

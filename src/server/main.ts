@@ -6,6 +6,9 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { EventBus } from "./events.ts";
 import { watchTarget } from "./watch.ts";
+import { localExecutor } from "../driver/executor.ts";
+import { Runner } from "../driver/runner.ts";
+import { TraceStore } from "../driver/trace.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 // FACTORY_CONFIG points at another config, e.g. to run a second instance on another port.
@@ -21,7 +24,14 @@ mkdirSync(config.dataDir, { recursive: true });
 const bus = new EventBus();
 for (const t of config.targets) watchTarget(t, bus);
 
-const app = createApp(config, bus);
+const trace = new TraceStore(config.dataDir);
+const interrupted = trace.closeInterrupted();
+if (interrupted) console.log(`closed ${interrupted} run(s) left open by a previous factory process`);
+// FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]' swaps the agent for a fake.
+const command = process.env.FACTORY_CLAUDE ? (JSON.parse(process.env.FACTORY_CLAUDE) as string[]) : ["claude"];
+const runner = new Runner({ trace, executor: localExecutor(command), bus });
+
+const app = createApp(config, { bus, runner, trace });
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.
 app.use("/*", serveStatic({ root: "ui/dist" }));
 

@@ -88,3 +88,19 @@ test("issue detail refuses paths outside the backlog", async () => {
     assert.equal(res.status, 404, path);
   }
 });
+
+test("guard: foreign Host, foreign Origin and non-JSON writes are refused", async () => {
+  const evilHost = await backlogApp.request("http://evil.example/api/health", { headers: { host: "evil.example" } });
+  assert.equal(evilHost.status, 403);
+  const rebinding = await backlogApp.request("/api/targets", { headers: { host: "attacker.test:4700" } });
+  assert.equal(rebinding.status, 403);
+
+  const post = (headers: Record<string, string>) =>
+    backlogApp.request("/api/targets/fixture/runs", { method: "POST", headers, body: JSON.stringify({ issue: "x" }) });
+  assert.equal((await post({ origin: "https://evil.example", "content-type": "application/json" })).status, 403);
+  assert.equal((await post({ "content-type": "text/plain" })).status, 415);
+  // Same-machine origins pass the guard (then fail later: this app has no runner).
+  assert.equal((await post({ origin: "http://127.0.0.1:4701", "content-type": "application/json" })).status, 503);
+  assert.equal((await post({ "content-type": "application/json" })).status, 503);
+  assert.equal((await backlogApp.request("/api/health", { headers: { host: "127.0.0.1:4700" } })).status, 200);
+});

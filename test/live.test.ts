@@ -90,7 +90,7 @@ test("changing the contract publishes targets-changed", async () => {
 
 test("the SSE stream says hello, then forwards published events", async () => {
   const bus = new EventBus();
-  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [] }, bus);
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [] }, { bus });
   const res = await app.request("/api/events");
   assert.equal(res.headers.get("content-type"), "text/event-stream");
   const reader = res.body!.getReader();

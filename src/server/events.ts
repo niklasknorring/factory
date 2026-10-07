@@ -1,5 +1,9 @@
 /** Everything the server tells open browsers. One stream, typed events; run events join later. */
-export type FactoryEvent = { type: "backlog-changed"; target: string } | { type: "targets-changed" };
+export type FactoryEvent =
+  | { type: "backlog-changed"; target: string }
+  | { type: "targets-changed" }
+  /** A run gained events or changed status; readers fetch events after their cursor. */
+  | { type: "run-changed"; runId: string; target: string };
 
 export class EventBus {
   #listeners = new Set<(e: FactoryEvent) => void>();

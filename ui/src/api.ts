@@ -1,7 +1,9 @@
-import type { IssueDetail, TargetView } from "../../src/server/app.ts";
+import type { IssueDetail, RunEvents, RunView, TargetView } from "../../src/server/app.ts";
 import type { BacklogPlan } from "../../src/core/backlog.ts";
 
-export type { IssueDetail, TargetView, BacklogPlan };
+export type { IssueDetail, RunEvents, RunView, TargetView, BacklogPlan };
+export type { Run, StoredEvent } from "../../src/driver/trace.ts";
+export type { AgentEvent } from "../../src/driver/stream.ts";
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
 import type { PlannedIssue } from "../../src/core/backlog.ts";
 
@@ -20,6 +22,30 @@ export async function load<T>(url: string): Promise<Load<T>> {
   const errors = (body as { errors?: string[] } | null)?.errors;
   return { state: "error", errors: errors?.length ? errors : [`${url} answered ${res.status}`] };
 }
+
+/** POST JSON; same error handling as `load`. */
+export async function post<T>(url: string, body: unknown): Promise<Load<T>> {
+  let res: Response;
+  try {
+    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    return { state: "error", errors: ["The factory server is not reachable. Start it with npm run dev."] };
+  }
+  const data = (await res.json().catch(() => null)) as unknown;
+  if (res.ok) return { state: "ready", data: data as T };
+  const errors = (data as { errors?: string[] } | null)?.errors;
+  return { state: "error", errors: errors?.length ? errors : [`${url} answered ${res.status}`] };
+}
+
+export function fmtDuration(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min ${s % 60} s`;
+  return `${Math.floor(m / 60)} h ${m % 60} min`;
+}
+
+export const fmtCost = (usd: number | null) => (usd === null ? "—" : `$${usd.toFixed(2)}`);
 
 /** "ready-for-agent" → "Ready for agent". */
 export function statusLabel(status: string | null): string {

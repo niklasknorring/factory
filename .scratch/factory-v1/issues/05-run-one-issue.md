@@ -1,6 +1,6 @@
 # Run one issue and watch it live
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Depends on 02. PRD modules 5 and 8, stories 11, 20, 21, 24, 40.
 
@@ -34,3 +34,39 @@ the target and the UI shows it live.
   check with a fake that sleeps between events).
 - The executor module has no imports from the UI or the HTTP layer.
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- `src/driver/stream.ts`: stream-json → `AgentEvent` (init, hook, tool_use,
+  tool_result, text, thinking, result, other). Shapes from a recorded run of
+  claude 2.1.292; trimmed fixture in `test/fixtures/streams/read-title.jsonl`
+  (no local paths or hook output).
+- `src/driver/executor.ts`: `Executor` interface + `localExecutor(command)`;
+  spawns detached (own process group) for 07's stop. Passes `--session-id`
+  (assigned up front, so a run is resumable even if it dies early) and
+  `--max-budget-usd` from the new optional `loops.<name>.maxBudgetUsd`.
+- `src/driver/trace.ts`: SQLite (`node:sqlite`) runs/phases/events + raw JSONL
+  per run; cursor reads. `closeInterrupted()` on startup closes runs a dead
+  process left open (part of 15; 15 still needs the dirty-tree check).
+- `src/driver/runner.ts`: one run per target (in memory), `agent` phase, run
+  done only if the result is success AND exit code 0; otherwise failed with
+  the reason (result subtype, exit code, stderr tail, or spawn error).
+- API: `POST /api/targets/:name/runs` (pickable issues only), `GET
+  /api/runs/:id`, `GET /api/runs/:id/events?after=`; `activeRun` on targets;
+  `run-changed` on the SSE stream (coalesced 100 ms).
+- `src/server/guard.ts`: loopback Host for all /api (DNS rebinding), loopback
+  Origin + JSON content type for writes (cross-site POSTs). Tested.
+- UI: Run on pickable cards and on the issue page; rail shows the active run;
+  run page with status, time, cost (API-equivalent), turns, session, prompt,
+  phases, and a timeline pairing each tool call with its result.
+- Verified: fake agent with 600 ms between lines → timeline grows live
+  (rows at 0.8, 2.1, 2.6, 3.9, 4.4 s), then Finished. **Real Claude** on a
+  sandbox target (read-only prompt, maxBudgetUsd 1), started from the UI:
+  finished in 8 s, $0.16 API-equivalent, 2 turns, correct answer, tree clean.
+- For later issues: user-level hooks and plugins load in headless runs (the
+  owner's caveman SessionStart hook was active in the real run). Consider a
+  contract option for `--setting-sources project` before issue 16.
+  The executor test with a fake doesn't exercise `--max-budget-usd` stopping a
+  run; the result subtype for that case is handled generically.

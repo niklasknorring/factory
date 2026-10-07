@@ -1,10 +1,11 @@
 import { fmtList, fmtNumber, statusLabel, type BacklogPlan, type PlannedIssue } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { linkTo, type Place } from "./nav.ts";
+import { RunButton } from "./RunButton.tsx";
 
 type Go = (p: Place) => void;
 
-export function Board({ target, plan, go }: { target: string; plan: BacklogPlan; go: Go }) {
+export function Board({ target, plan, go, canRun }: { target: string; plan: BacklogPlan; go: Go; canRun: boolean }) {
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   const next = plan.pickOrder.slice(0, 5).map((p) => byPath.get(p)!);
   const open = (i: PlannedIssue) => linkTo({ target, view: "board", issue: i.path }, go);
@@ -49,7 +50,13 @@ export function Board({ target, plan, go }: { target: string; plan: BacklogPlan;
                 <h4 className="feature-name">{feature || "(no feature)"}</h4>
                 <ul className="cards">
                   {issues.map((i) => (
-                    <Card key={i.path} issue={i} next={i.path === plan.pickOrder[0]} link={open(i)} />
+                    <Card
+                      key={i.path}
+                      issue={i}
+                      next={i.path === plan.pickOrder[0]}
+                      link={open(i)}
+                      run={canRun && i.pick.state === "pickable" ? <RunButton target={target} issue={i.path} go={go} compact /> : null}
+                    />
                   ))}
                 </ul>
               </div>
@@ -61,7 +68,17 @@ export function Board({ target, plan, go }: { target: string; plan: BacklogPlan;
   );
 }
 
-function Card({ issue, next, link }: { issue: PlannedIssue; next: boolean; link: ReturnType<typeof linkTo> }) {
+function Card({
+  issue,
+  next,
+  link,
+  run,
+}: {
+  issue: PlannedIssue;
+  next: boolean;
+  link: ReturnType<typeof linkTo>;
+  run: React.ReactNode;
+}) {
   const { pick } = issue;
   return (
     <li className="card">
@@ -73,7 +90,7 @@ function Card({ issue, next, link }: { issue: PlannedIssue; next: boolean; link:
           {issue.title}
         </a>
       </div>
-      {(next || pick.state === "blocked" || issue.statusDate || (!issue.hasAcceptance && issue.tone === "ready")) && (
+      {(next || run || pick.state === "blocked" || issue.statusDate || (!issue.hasAcceptance && issue.tone === "ready")) && (
         <p className="card-meta">
           {next && <span className="tag-next">Runs next</span>}
           {pick.state === "blocked" && pick.waitingOn.length > 0 && <span>Blocked by {fmtList(pick.waitingOn)}</span>}
@@ -82,6 +99,7 @@ function Card({ issue, next, link }: { issue: PlannedIssue; next: boolean; link:
           )}
           {issue.statusDate && <span>{issue.statusDate}</span>}
           {!issue.hasAcceptance && issue.tone === "ready" && <span>No acceptance section</span>}
+          {run}
         </p>
       )}
     </li>

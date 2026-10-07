@@ -1,17 +1,18 @@
 import type { Load, TargetView, Tone } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import type { LiveState } from "./live.ts";
+import { linkTo, type Place } from "./nav.ts";
 
 export function Rail({
   targets,
   live,
   selected,
-  onSelect,
+  go,
 }: {
   targets: Load<TargetView[]>;
   live: LiveState;
   selected: string | null;
-  onSelect: (name: string) => void;
+  go: (p: Place) => void;
 }) {
   return (
     <aside className="rail" aria-label="Targets">
@@ -56,7 +57,7 @@ export function Rail({
                   type="button"
                   className="target"
                   aria-current={t.name === selected ? "true" : undefined}
-                  onClick={() => onSelect(t.name)}
+                  onClick={() => go({ target: t.name, view: "board", issue: null })}
                 >
                   <Lamp tone={tone} />
                   <span className="target-name">{t.name}</span>
@@ -65,6 +66,12 @@ export function Rail({
                     {t.path}
                   </span>
                 </button>
+                {t.activeRun && (
+                  <a className="target-run" {...linkTo({ target: t.name, view: "board", issue: null, run: t.activeRun.id }, go)}>
+                    <Lamp tone="running" />
+                    Running {t.activeRun.issue.split("/").pop()}
+                  </a>
+                )}
               </li>
             );
           })}

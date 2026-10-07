@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 
 /** Where the UI is. Lives in the URL so reloads, links and the back button all work. */
-export type Place = { target: string | null; view: "board" | "queue"; issue: string | null };
+export type Place = { target: string | null; view: "board" | "queue"; issue: string | null; run?: string | null };
 
 function read(): Place {
   const q = new URLSearchParams(location.search);
-  return { target: q.get("target"), view: q.get("view") === "queue" ? "queue" : "board", issue: q.get("issue") };
+  return { target: q.get("target"), view: q.get("view") === "queue" ? "queue" : "board", issue: q.get("issue"), run: q.get("run") };
 }
 
 export function href(p: Place): string {
@@ -13,6 +13,7 @@ export function href(p: Place): string {
   if (p.target) q.set("target", p.target);
   if (p.view !== "board") q.set("view", p.view);
   if (p.issue) q.set("issue", p.issue);
+  if (p.run) q.set("run", p.run);
   const s = q.toString();
   return s ? `?${s}` : location.pathname;
 }

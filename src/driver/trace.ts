@@ -1,0 +1,160 @@
+import { DatabaseSync } from "node:sqlite";
+import { appendFileSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import type { AgentEvent } from "./stream.ts";
+
+export type RunStatus = "running" | "done" | "failed";
+export type PhaseName = "agent";
+
+export type Run = {
+  id: string;
+  target: string;
+  issue: string;
+  loop: string;
+  prompt: string;
+  status: RunStatus;
+  startedAt: string;
+  endedAt: string | null;
+  sessionId: string;
+  costUsd: number | null;
+  turns: number | null;
+  error: string | null;
+};
+
+export type Phase = { id: number; runId: string; name: PhaseName; status: "running" | "done" | "failed"; startedAt: string; endedAt: string | null };
+
+export type StoredEvent = { id: number; runId: string; phaseId: number | null; at: string; event: AgentEvent };
+
+/**
+ * Run history (SSSF-derived): SQLite is the index, one raw JSONL file per run is the permanent record.
+ * Readers poll with a cursor (`id > ?`), so live view and history use the same query.
+ */
+export class TraceStore {
+  readonly db: DatabaseSync;
+  readonly rawDir: string;
+
+  constructor(dataDir: string, now: () => Date = () => new Date()) {
+    mkdirSync(dataDir, { recursive: true });
+    this.rawDir = join(dataDir, "runs");
+    mkdirSync(this.rawDir, { recursive: true });
+    this.now = now;
+    this.db = new DatabaseSync(join(dataDir, "factory.sqlite"));
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      CREATE TABLE IF NOT EXISTS runs (
+        id TEXT PRIMARY KEY, target TEXT NOT NULL, issue TEXT NOT NULL, loop TEXT NOT NULL, prompt TEXT NOT NULL,
+        status TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT, session_id TEXT NOT NULL,
+        cost_usd REAL, turns INTEGER, error TEXT
+      );
+      CREATE TABLE IF NOT EXISTS phases (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id), name TEXT NOT NULL,
+        status TEXT NOT NULL, started_at TEXT NOT NULL, ended_at TEXT
+      );
+      CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id), phase_id INTEGER,
+        at TEXT NOT NULL, event TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS events_run ON events(run_id, id);
+      CREATE INDEX IF NOT EXISTS runs_target ON runs(target, started_at);
+    `);
+  }
+
+  private now: () => Date;
+  private ts = () => this.now().toISOString();
+
+  createRun(r: Pick<Run, "id" | "target" | "issue" | "loop" | "prompt" | "sessionId">): Run {
+    this.db
+      .prepare(`INSERT INTO runs (id, target, issue, loop, prompt, status, started_at, session_id) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`)
+      .run(r.id, r.target, r.issue, r.loop, r.prompt, this.ts(), r.sessionId);
+    return this.getRun(r.id)!;
+  }
+
+  finishRun(id: string, f: { status: Exclude<RunStatus, "running">; costUsd?: number | null; turns?: number | null; error?: string | null }) {
+    this.db
+      .prepare(`UPDATE runs SET status = ?, ended_at = ?, cost_usd = COALESCE(?, cost_usd), turns = COALESCE(?, turns), error = ? WHERE id = ?`)
+      .run(f.status, this.ts(), f.costUsd ?? null, f.turns ?? null, f.error ?? null, id);
+  }
+
+  startPhase(runId: string, name: PhaseName): number {
+    const r = this.db.prepare(`INSERT INTO phases (run_id, name, status, started_at) VALUES (?, ?, 'running', ?)`).run(runId, name, this.ts());
+    return Number(r.lastInsertRowid);
+  }
+
+  endPhase(phaseId: number, status: "done" | "failed") {
+    this.db.prepare(`UPDATE phases SET status = ?, ended_at = ? WHERE id = ?`).run(status, this.ts(), phaseId);
+  }
+
+  addEvent(runId: string, phaseId: number | null, event: AgentEvent): number {
+    const r = this.db.prepare(`INSERT INTO events (run_id, phase_id, at, event) VALUES (?, ?, ?, ?)`).run(runId, phaseId, this.ts(), JSON.stringify(event));
+    return Number(r.lastInsertRowid);
+  }
+
+  /** The exact bytes the agent printed, one file per run. */
+  appendRaw(runId: string, line: string) {
+    appendFileSync(this.rawPath(runId), line.endsWith("\n") ? line : `${line}\n`);
+  }
+
+  rawPath(runId: string) {
+    return join(this.rawDir, `${runId}.jsonl`);
+  }
+
+  getRun(id: string): Run | null {
+    const row = this.db.prepare(`SELECT * FROM runs WHERE id = ?`).get(id) as Record<string, any> | undefined;
+    return row ? toRun(row) : null;
+  }
+
+  activeRun(target: string): Run | null {
+    const row = this.db.prepare(`SELECT * FROM runs WHERE target = ? AND status = 'running' ORDER BY started_at DESC LIMIT 1`).get(target) as
+      | Record<string, any>
+      | undefined;
+    return row ? toRun(row) : null;
+  }
+
+  phases(runId: string): Phase[] {
+    return (this.db.prepare(`SELECT * FROM phases WHERE run_id = ? ORDER BY id`).all(runId) as Record<string, any>[]).map((p) => ({
+      id: p.id,
+      runId: p.run_id,
+      name: p.name,
+      status: p.status,
+      startedAt: p.started_at,
+      endedAt: p.ended_at,
+    }));
+  }
+
+  /** Cursor read: events after `afterId`, oldest first. */
+  events(runId: string, afterId = 0, limit = 500): StoredEvent[] {
+    return (
+      this.db.prepare(`SELECT * FROM events WHERE run_id = ? AND id > ? ORDER BY id LIMIT ?`).all(runId, afterId, limit) as Record<string, any>[]
+    ).map((e) => ({ id: e.id, runId: e.run_id, phaseId: e.phase_id, at: e.at, event: JSON.parse(e.event) }));
+  }
+
+  /** Runs a previous factory process left open can't be running any more. Returns how many were closed. */
+  closeInterrupted(): number {
+    const r = this.db
+      .prepare(`UPDATE runs SET status = 'failed', ended_at = ?, error = 'interrupted: the factory stopped during the run' WHERE status = 'running'`)
+      .run(this.ts());
+    this.db.prepare(`UPDATE phases SET status = 'failed', ended_at = ? WHERE status = 'running'`).run(this.ts());
+    return Number(r.changes);
+  }
+
+  close() {
+    this.db.close();
+  }
+}
+
+function toRun(r: Record<string, any>): Run {
+  return {
+    id: r.id,
+    target: r.target,
+    issue: r.issue,
+    loop: r.loop,
+    prompt: r.prompt,
+    status: r.status,
+    startedAt: r.started_at,
+    endedAt: r.ended_at,
+    sessionId: r.session_id,
+    costUsd: r.cost_usd,
+    turns: r.turns,
+    error: r.error,
+  };
+}

@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 export const CONTRACT_FILE = "factory.config.json";
 
-export type LoopSpec = { command: string; gate: string; timeoutSeconds: number };
+export type LoopSpec = { command: string; gate: string; timeoutSeconds: number; maxBudgetUsd?: number };
 
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
@@ -118,7 +118,16 @@ export function parseContract(text: string): ContractResult {
       if (typeof t !== "number" || !Number.isInteger(t) || t <= 0) {
         errors.push(`${at}.timeoutSeconds must be a positive integer`);
       }
-      loops[name] = { command, gate: str(l.gate, `${at}.gate`), timeoutSeconds: t as number };
+      const budget = l.maxBudgetUsd;
+      if (budget !== undefined && (typeof budget !== "number" || !(budget > 0))) {
+        errors.push(`${at}.maxBudgetUsd must be a positive number`);
+      }
+      loops[name] = {
+        command,
+        gate: str(l.gate, `${at}.gate`),
+        timeoutSeconds: t as number,
+        ...(typeof budget === "number" ? { maxBudgetUsd: budget } : {}),
+      };
     }
   }
 

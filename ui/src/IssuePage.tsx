@@ -4,6 +4,7 @@ import remarkGfm from "remark-gfm";
 import { fmtList, fmtNumber, load, pickSentence, statusLabel, type BacklogPlan, type IssueDetail, type Load } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
+import { RunButton } from "./RunButton.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 export function IssuePage({
@@ -13,6 +14,7 @@ export function IssuePage({
   back,
   go,
   version,
+  canRun,
 }: {
   target: string;
   path: string;
@@ -20,6 +22,7 @@ export function IssuePage({
   back: Place;
   go: (p: Place) => void;
   version: number;
+  canRun: boolean;
 }) {
   const [detail, setDetail] = useState<Load<IssueDetail>>({ state: "loading" });
 
@@ -71,7 +74,11 @@ export function IssuePage({
           </div>
           <div>
             <dt>Can it run?</dt>
-            <dd>{pickSentence(issue, plan.pickOrder[0] === issue.path)}</dd>
+            <dd className="can-run">
+              {pickSentence(issue, plan.pickOrder[0] === issue.path)}
+              {issue.pick.state === "pickable" &&
+                (canRun ? <RunButton target={target} issue={issue.path} go={go} /> : <span>Another run is active on this target.</span>)}
+            </dd>
           </div>
           <div>
             <dt>File</dt>

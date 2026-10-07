@@ -51,5 +51,20 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
 - An issue runs when its status is pickable and every dependency is `done`.
   Order: `Independent.` issues first, then the lowest number.
 
+## Running agents
+
+"Run" on a ready issue starts `claude -p "<loop command>"` in the target repo,
+with `--output-format stream-json --verbose --session-id <uuid>` (and
+`--max-budget-usd` when the loop sets `maxBudgetUsd`). It uses your Claude Code
+login; no API key. The target's own skills, CLAUDE.md, settings and hooks load,
+and so do your user-level ones.
+
+- Run history: `dataDir/factory.sqlite`; the raw stream of each run:
+  `dataDir/runs/<run id>.jsonl`.
+- Cost is shown as the API-equivalent figure Claude Code reports. On a Claude
+  plan it counts toward usage limits rather than being billed.
+- `FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]'` swaps in a fake
+  agent that replays `FAKE_TRANSCRIPT` (see the script's header).
+
 Some designs (envelope + gates, SQLite trace, in-session correction) are
 derived from [Super Simple Software Factory](https://github.com/disler/super-simple-software-factory) (MIT).
