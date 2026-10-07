@@ -134,7 +134,7 @@ export class ChatService {
     const changed = coalesce(() => this.#changed(target.name, issue), 150);
     let result: { text: string; costUsd: number | null; ok: boolean; subtype: string } | null = null;
     let started = false;
-    const proc = executor.start({ cwd: target.path, prompt, sessionId, resume: !!existing, flags: CHAT_FLAGS });
+    const proc = executor.start({ cwd: target.path, prompt, sessionId, resume: !!existing, flags: CHAT_FLAGS, session: "chat" });
     turn.proc = proc;
     const timer = setTimeout(() => {
       turn.stopped = true;

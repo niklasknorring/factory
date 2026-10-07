@@ -54,7 +54,8 @@ function makeApp(dataDir = mkdtempSync(join(tmpdir(), "factory-chat-")), path = 
     for (let i = 0; i < 200 && service.isActive("fixture", ISSUE); i++) await new Promise((r) => setTimeout(r, 25));
   };
   const args = () => JSON.parse(readFileSync(argsFile, "utf8")).argv as string[];
-  return { app, path, dataDir, say, view, apply, settled, args, service };
+  const session = () => JSON.parse(readFileSync(argsFile, "utf8")).session as string;
+  return { app, path, dataDir, say, view, apply, settled, args, session, service };
 }
 
 test("two messages share one session; the transcript survives a restart", async () => {
@@ -67,6 +68,7 @@ test("two messages share one session; the transcript survives a restart", async 
   const sid = first[first.indexOf("--session-id") + 1]!;
   assert.match(first[first.indexOf("-p") + 1]!, /triage chat[\s\S]*06-review-copy\.md[\s\S]*The owner says:\n\nIs the copy done\?$/);
   assert.ok(first.includes("--disallowedTools") && first.includes("Write"));
+  assert.equal(c.session(), "chat", "the target's hooks can tell a chat turn from a run");
 
   assert.equal((await c.say("Only the review screens.")).status, 202);
   await c.settled();

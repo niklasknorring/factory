@@ -10,6 +10,11 @@ export type StartOptions = {
   resume?: boolean;
   /** Extra flags from the loop (budget, permissions, setting sources); see `agentFlags`. */
   flags?: string[];
+  /**
+   * What kind of session this is, exported as FACTORY_SESSION to the agent and its hooks, so the
+   * target can decide what its hooks do in each (e.g. skip heavy Stop hooks in a read-only chat).
+   */
+  session: "run" | "chat";
 };
 
 export type Exit = { code: number | null; signal: string | null; stderr: string; spawnError?: string };
@@ -37,12 +42,17 @@ const STDERR_CAP = 20_000;
  */
 export function localExecutor(command: string[] = ["claude"]): Executor {
   return {
-    start({ cwd, prompt, sessionId, resume, flags = [] }) {
+    start({ cwd, prompt, sessionId, resume, flags = [], session }) {
       const [bin, ...pre] = command;
       const args = [...pre, "-p", prompt, "--output-format", "stream-json", "--verbose", resume ? "--resume" : "--session-id", sessionId, ...flags];
 
       // detached: the agent gets its own process group, so stop() can end its children too.
-      const child = spawn(bin!, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+      const child = spawn(bin!, args, {
+        cwd,
+        detached: true,
+        stdio: ["ignore", "pipe", "pipe"],
+        env: { ...process.env, FACTORY_SESSION: session },
+      });
 
       let stderr = "";
       child.stderr.on("data", (d: Buffer) => {

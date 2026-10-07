@@ -63,7 +63,8 @@ test("a run passes preflight, stores every event, and keeps the raw stream verba
   assert.deepEqual(done.commits, []);
   assert.ok(!runner.isActive("fixture"));
 
-  const { argv, cwd } = JSON.parse(readFileSync(argsFile, "utf8"));
+  const { argv, cwd, session } = JSON.parse(readFileSync(argsFile, "utf8"));
+  assert.equal(session, "run");
   assert.deepEqual(argv.slice(0, 2), ["-p", `/issue-loop ${ISSUE}`]);
   assert.equal(argv[argv.indexOf("--session-id") + 1], run.sessionId);
   assert.ok(argv.includes("stream-json") && argv.includes("--verbose"));

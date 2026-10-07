@@ -104,6 +104,10 @@ and so do your user-level ones.
   hands, numbers new issues after the highest in the folder, and refuses a
   proposal once the issue has changed since it was made.
 - Code is never changed in the chat; agreed work goes to the issue loop.
+- Every agent the factory starts gets `FACTORY_SESSION=run` or
+  `FACTORY_SESSION=chat` in its environment, and so do the target's hooks. A
+  target can use it to skip work that only makes sense after edits, e.g. a
+  heavy Stop hook, in chat turns.
 
 Some designs (envelope + gates, SQLite trace, in-session correction) are
 derived from [Super Simple Software Factory](https://github.com/disler/super-simple-software-factory) (MIT).

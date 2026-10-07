@@ -218,6 +218,7 @@ export class Runner {
       sessionId: ctx.run.sessionId,
       resume,
       flags: agentFlags(ctx.loop),
+      session: "run",
     });
     ctx.active.proc = proc;
     if (ctx.active.stopping) proc.stop(this.deps.stopGraceMs);
