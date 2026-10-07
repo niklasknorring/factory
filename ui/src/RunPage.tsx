@@ -8,6 +8,7 @@ import {
   type Phase,
   type StoredGate,
   type RunEvents,
+  runStatusView,
   type RunView,
   type StoredEvent,
 } from "./api.ts";
@@ -67,7 +68,10 @@ export function RunPage({
 
   const backLink = (
     <a className="back" {...linkTo(back, go)}>
-      Back to {back.issue ? "the issue" : back.view === "inbox" ? "the inbox" : back.view === "queue" ? "your queue" : "the board"}
+      Back to{" "}
+      {back.issue
+        ? "the issue"
+        : { inbox: "the inbox", queue: "your queue", runs: "the run history", board: "the board" }[back.view]}
     </a>
   );
   if (error) return <>{backLink}<Problem title="This run can't be shown" errors={error} /></>;
@@ -76,15 +80,7 @@ export function RunPage({
   const { run, phases } = view;
   const issue = plan?.issues.find((i) => i.path === run.issue);
   const ended = run.endedAt ? Date.parse(run.endedAt) : now;
-  const tone = run.status === "running" ? "running" : run.status === "done" ? "ready" : run.status === "escalated" ? "human" : "stop";
-  const statusText = {
-    running: "Running",
-    done: "Done, every check passed",
-    failed: "Failed",
-    aborted: "Stopped",
-    escalated: "Escalated, waiting on you",
-    "timed-out": "Timed out",
-  }[run.status];
+  const { tone, long: statusText } = runStatusView(run.status);
   // The same refusal can recur in a correction; list each tool call once.
   const denials = [
     ...new Map(

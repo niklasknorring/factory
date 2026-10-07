@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { EventBus } from "./events.ts";
 import type { LiveState, Runner } from "../driver/runner.ts";
-import type { Phase, Run, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
+import type { Phase, Run, RunSummary, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
 import { allowTool } from "../driver/allow.ts";
 import { editIssue } from "../driver/issue-edit.ts";
@@ -175,6 +175,14 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, today = i
     if (!runner) return c.json({ errors: ["this server was started without a runner"] }, 503);
     if (!runner.stop(c.req.param("id"))) return c.json({ errors: ["that run is not running"] }, 409);
     return c.json({ stopping: true }, 202);
+  });
+
+  app.get("/api/targets/:name/runs", (c) => {
+    const target = config.targets.find((t) => t.name === c.req.param("name"));
+    if (!target) return c.json({ errors: [`no target named "${c.req.param("name")}"`] }, 404);
+    const limit = Math.min(500, Math.max(1, Number(c.req.query("limit") ?? 100) || 100));
+    const issue = c.req.query("issue") || undefined;
+    return c.json((trace?.listRuns(target.name, { ...(issue ? { issue } : {}), limit }) ?? []) satisfies RunSummary[]);
   });
 
   app.get("/api/runs/:id", (c) => {

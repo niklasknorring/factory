@@ -28,6 +28,7 @@ function makeApp(env: Record<string, string> = {}, verify: RunnerDeps["verify"] 
   return { app, trace, path };
 }
 
+
 const json = { "content-type": "application/json" };
 const start = (app: ReturnType<typeof makeApp>["app"], issue: string) =>
   app.request("/api/targets/fixture/runs", { method: "POST", headers: json, body: JSON.stringify({ issue }) });
@@ -161,4 +162,31 @@ test("allow: refused while a run is active on the target", async () => {
   assert.equal(r.status, 409);
   assert.match(((await r.json()) as any).errors[0], /a run is active/);
   await waitForStatus(app, run.id);
+});
+
+test("history: newest first, filtered by issue, with correction counts and a limit", async () => {
+  const { app, trace } = makeApp();
+  let t = Date.parse("2026-10-07T08:00:00Z");
+  const seed = (id: string, issue: string, status: "done" | "escalated" | "failed", corrections = 0) => {
+    trace.createRun({ id, target: "fixture", issue, loop: "issue", prompt: "p", sessionId: id });
+    // Spread start times out; createRun stamps "now".
+    trace.db.prepare(`UPDATE runs SET started_at = ? WHERE id = ?`).run(new Date((t += 60_000)).toISOString(), id);
+    for (let i = 0; i < corrections; i++) trace.startPhase(id, "correct");
+    trace.finishRun(id, { status, costUsd: 0.5, turns: 3 });
+  };
+  seed("a", ".scratch/beta/issues/01-first.md", "failed");
+  seed("b", ".scratch/alpha/issues/01-annotation-anchor.md", "done");
+  seed("c", ".scratch/beta/issues/01-first.md", "escalated", 1);
+
+  const all = (await (await app.request("/api/targets/fixture/runs")).json()) as any[];
+  assert.deepEqual(all.map((r) => r.id), ["c", "b", "a"]);
+  assert.equal(all[0].corrections, 1);
+  assert.equal(all[1].corrections, 0);
+
+  const one = (await (await app.request(`/api/targets/fixture/runs?issue=${encodeURIComponent(".scratch/beta/issues/01-first.md")}`)).json()) as any[];
+  assert.deepEqual(one.map((r) => [r.id, r.status]), [["c", "escalated"], ["a", "failed"]]);
+
+  const limited = (await (await app.request("/api/targets/fixture/runs?limit=1")).json()) as any[];
+  assert.deepEqual(limited.map((r) => r.id), ["c"]);
+  assert.equal((await app.request("/api/targets/nope/runs")).status, 404);
 });

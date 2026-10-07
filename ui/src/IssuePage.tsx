@@ -5,6 +5,7 @@ import { fmtList, fmtNumber, load, pickSentence, statusLabel, type BacklogPlan, 
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 import { RunButton } from "./RunButton.tsx";
+import { RunHistory } from "./RunHistory.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 export function IssuePage({
@@ -15,6 +16,7 @@ export function IssuePage({
   go,
   version,
   canRun,
+  runSignal,
 }: {
   target: string;
   path: string;
@@ -23,6 +25,7 @@ export function IssuePage({
   go: (p: Place) => void;
   version: number;
   canRun: boolean;
+  runSignal: number;
 }) {
   const [detail, setDetail] = useState<Load<IssueDetail>>({ state: "loading" });
 
@@ -86,6 +89,12 @@ export function IssuePage({
           </div>
         </dl>
       </header>
+      <section aria-labelledby="issue-runs-title">
+        <h4 id="issue-runs-title" className="section-title">
+          Runs of this issue
+        </h4>
+        <RunHistory target={target} issue={issue.path} plan={plan} signal={runSignal} from={{ ...back, issue: issue.path }} go={go} />
+      </section>
       <div className="prose">
         <Markdown remarkPlugins={[remarkGfm]}>{withoutTitle(markdown)}</Markdown>
       </div>

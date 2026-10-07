@@ -512,6 +512,62 @@ a {
   max-width: 50rem;
 }
 
+.history-wrap {
+  max-width: 70rem;
+  overflow-x: auto;
+}
+
+.history {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--step--1);
+}
+
+.history th {
+  padding: 4px var(--space);
+  border-bottom: 1px solid var(--ink-soft);
+  color: var(--ink-soft);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.history td {
+  padding: 6px var(--space);
+  border-bottom: 1px solid var(--rule);
+  vertical-align: top;
+}
+
+.history .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.history tbody tr:hover {
+  background: var(--panel);
+}
+
+.history-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.history-why {
+  display: block;
+  max-width: 28rem;
+  color: var(--ink-soft);
+}
+
+.history-issue {
+  min-width: 12rem;
+}
+
+.history-commit {
+  white-space: nowrap;
+}
+
 .inbox-list {
   display: grid;
   gap: calc(var(--space) * 3);

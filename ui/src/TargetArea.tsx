@@ -5,6 +5,7 @@ import { IssuePage } from "./IssuePage.tsx";
 import { Problem } from "./Problem.tsx";
 import { Queue } from "./Queue.tsx";
 import { Inbox } from "./Inbox.tsx";
+import { RunHistory } from "./RunHistory.tsx";
 import { RunPage } from "./RunPage.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -73,6 +74,9 @@ export function TargetArea({
             <a {...linkTo(at("inbox"), go)} aria-current={place.view === "inbox" && !place.issue ? "page" : undefined}>
               Inbox{inboxCount !== null && <span className={inboxCount ? "tab-count tab-count-stop" : "tab-count"}>{inboxCount}</span>}
             </a>
+            <a {...linkTo(at("runs"), go)} aria-current={place.view === "runs" && !place.issue ? "page" : undefined}>
+              Runs
+            </a>
           </nav>
         )}
       </header>
@@ -92,7 +96,18 @@ export function TargetArea({
       ) : plan.state === "error" ? (
         <Problem title="The backlog can't be read" errors={plan.errors} />
       ) : place.issue ? (
-        <IssuePage target={target.name} path={place.issue} plan={plan.data} back={at(place.view)} go={go} version={version} canRun={canRun} />
+        <IssuePage
+          target={target.name}
+          path={place.issue}
+          plan={plan.data}
+          back={at(place.view)}
+          go={go}
+          version={version}
+          canRun={canRun}
+          runSignal={runSignal}
+        />
+      ) : place.view === "runs" ? (
+        <RunHistory target={target.name} plan={plan.data} signal={runSignal} from={at("runs")} go={go} />
       ) : place.view === "inbox" ? (
         <Inbox target={target.name} version={version} canAnswer={canRun} go={go} />
       ) : place.view === "queue" ? (

@@ -32,6 +32,9 @@ export type Phase = { id: number; runId: string; name: PhaseName; status: PhaseS
 
 export type StoredEvent = { id: number; runId: string; phaseId: number | null; at: string; event: AgentEvent };
 
+/** A run as the history list shows it. */
+export type RunSummary = Run & { corrections: number };
+
 export type StoredGate = { id: number; runId: string; phaseId: number; attempt: number; name: string; passed: boolean; detail: string };
 
 /**
@@ -161,6 +164,15 @@ export class TraceStore {
       | Record<string, any>
       | undefined;
     return row ? toRun(row) : null;
+  }
+
+  /** Runs of a target, newest first; optionally of one issue. */
+  listRuns(target: string, { issue, limit = 100 }: { issue?: string; limit?: number } = {}): RunSummary[] {
+    const sql = `SELECT r.*, (SELECT COUNT(*) FROM phases p WHERE p.run_id = r.id AND p.name = 'correct') AS corrections
+                 FROM runs r WHERE r.target = ? ${issue ? "AND r.issue = ?" : ""}
+                 ORDER BY r.started_at DESC, r.rowid DESC LIMIT ?`;
+    const args = issue ? [target, issue, limit] : [target, limit];
+    return (this.db.prepare(sql).all(...args) as Record<string, any>[]).map((r) => ({ ...toRun(r), corrections: Number(r.corrections) }));
   }
 
   /** The newest run of an issue, optionally only with a given status. */

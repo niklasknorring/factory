@@ -2,7 +2,9 @@ import type { InboxItem, IssueDetail, RunEvents, RunView, TargetView } from "../
 import type { BacklogPlan } from "../../src/core/backlog.ts";
 
 export type { InboxItem, IssueDetail, RunEvents, RunView, TargetView, BacklogPlan };
-export type { Phase, Run, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
+export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
+import type { Run } from "../../src/driver/trace.ts";
+import type { Tone } from "../../src/core/backlog.ts";
 export type { AgentEvent } from "../../src/driver/stream.ts";
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
 import type { PlannedIssue } from "../../src/core/backlog.ts";
@@ -70,4 +72,22 @@ export function pickSentence(i: PlannedIssue, runsNext: boolean): string {
     return `Blocked: ${parts.join("; ")}.`;
   }
   return i.status === null ? "Won't run: the file has no status line." : `Won't run while it is ${statusLabel(i.status).toLowerCase()}.`;
+}
+
+/** How a run's status reads and which lamp it gets; one place for the run page and the history. */
+export function runStatusView(status: Run["status"]): { tone: Tone | "running"; label: string; long: string } {
+  switch (status) {
+    case "running":
+      return { tone: "running", label: "Running", long: "Running" };
+    case "done":
+      return { tone: "ready", label: "Done", long: "Done, every check passed" };
+    case "escalated":
+      return { tone: "human", label: "Escalated", long: "Escalated, waiting on you" };
+    case "aborted":
+      return { tone: "stop", label: "Stopped", long: "Stopped" };
+    case "timed-out":
+      return { tone: "stop", label: "Timed out", long: "Timed out" };
+    default:
+      return { tone: "stop", label: "Failed", long: "Failed" };
+  }
 }
