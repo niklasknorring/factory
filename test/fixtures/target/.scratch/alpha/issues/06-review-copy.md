@@ -2,7 +2,7 @@
 
 Status: ready-for-human
 
-Independent.
+PRD §4. Independent.
 
 ## What
 

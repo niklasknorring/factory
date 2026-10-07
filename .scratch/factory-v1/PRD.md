@@ -244,7 +244,7 @@ field names may be refined while building module 1):
     "neverPick": ["needs-info", "needs-human", "ready-for-human", "wontfix", "needs-triage"]
   },
   "dependsOn": "^Depends on ([0-9, ]+)",
-  "independent": "^Independent\\.",
+  "independent": "\\bIndependent\\.",
   "comments": "## Comments",
   "acceptance": "## Acceptance",
   "loops": {

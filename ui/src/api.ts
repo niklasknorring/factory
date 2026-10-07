@@ -1,8 +1,9 @@
-import type { TargetView } from "../../src/server/app.ts";
+import type { IssueDetail, TargetView } from "../../src/server/app.ts";
 import type { BacklogPlan } from "../../src/core/backlog.ts";
 
-export type { TargetView, BacklogPlan };
+export type { IssueDetail, TargetView, BacklogPlan };
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
+import type { PlannedIssue } from "../../src/core/backlog.ts";
 
 export type Load<T> = { state: "loading" } | { state: "ready"; data: T } | { state: "error"; errors: string[] };
 
@@ -25,4 +26,22 @@ export function statusLabel(status: string | null): string {
   if (status === null) return "No status line";
   const words = status.replace(/-/g, " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+export const fmtNumber = (i: { number: number | null }) => (i.number === null ? "—" : pad(i.number));
+export const fmtList = (ns: number[]) => ns.map(pad).join(", ");
+
+/** One plain sentence on whether an issue can run, and if not, why. */
+export function pickSentence(i: PlannedIssue, runsNext: boolean): string {
+  const p = i.pick;
+  if (p.state === "pickable") return runsNext ? "Runs next." : "Ready to run.";
+  if (p.state === "blocked") {
+    const parts = [];
+    if (p.waitingOn.length) parts.push(`waiting for ${fmtList(p.waitingOn)} to be done`);
+    if (p.missing.length) parts.push(`depends on ${fmtList(p.missing)}, which doesn't exist`);
+    return `Blocked: ${parts.join("; ")}.`;
+  }
+  return i.status === null ? "Won't run: the file has no status line." : `Won't run while it is ${statusLabel(i.status).toLowerCase()}.`;
 }

@@ -1,6 +1,6 @@
 # Issue detail and "your queue"
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Depends on 02. Stories 6, 7.
 
@@ -22,3 +22,24 @@ Depends on 02. Stories 6, 7.
 - Reloading the detail URL shows the same issue.
 - Keyboard: cards reachable and openable with Tab/Enter; focus visible.
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- `GET /api/targets/:name/issue?path=` serves only paths the backlog glob
+  matched (tests try `../` paths and the contract file: 404).
+- `planBacklog` returns `yourQueue` from the contract's `status.human`.
+- UI split into `TargetArea` (tabs: Board / Your queue with count), `Board`,
+  `Queue`, `IssuePage` (facts: status, dependencies, "Can it run?" in one
+  sentence, file; then the markdown via react-markdown + remark-gfm, no raw
+  HTML). Place lives in the URL (`?target=&view=&issue=`) with pushState.
+- Cards are real links stretched over the card; focus ring on the card.
+- Browser-checked on riddarhuset2: Tab → card → Enter opens the issue;
+  reload keeps it; Back returns to the board; queue shows 15 = grep count of
+  ready-for-human + needs-triage; bad path shows the refusal. Screenshots
+  light, dark, 390px.
+- Found on real data: 3 of 4 `Independent.` markers in riddarhuset2 are
+  mid-line ("PRD §5.1. Independent."). Contract pattern changed to
+  `\bIndependent\.` in fixture, README, PRD, riddarhuset2's draft and its
+  `factory.config.json`.

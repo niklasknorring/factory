@@ -47,6 +47,8 @@ test("reads riddarhuset2's header formats", () => {
   assert.equal(byPath(issues, "alpha/issues/03-notes-inbox-register-and-cli.md").hasAcceptance, false);
   assert.equal(byPath(issues, "beta/issues/01-first.md").independent, true);
   assert.equal(byPath(issues, "alpha/issues/01-annotation-anchor.md").independent, false);
+  // riddarhuset2 often writes it mid-line: "PRD §5.1. Independent."
+  assert.equal(byPath(issues, "alpha/issues/06-review-copy.md").independent, true);
 });
 
 test("a title that repeats the file's number drops it; other leading numbers stay", () => {
@@ -140,4 +142,16 @@ test("files found but no status line anywhere is an error", () => {
   const b = readBacklog(dir, contract);
   assert.ok(!b.ok);
   assert.match(b.errors[0]!, /none of the 1 backlog files has a line matching status\.pattern/);
+});
+
+test("your queue: the contract's human statuses, by feature then number", () => {
+  const plan = planBacklog(read(), contract);
+  assert.deepEqual(plan.yourQueue, [".scratch/alpha/issues/06-review-copy.md"]);
+  const withTriage = planBacklog(
+    read().map((i) => (i.path === ".scratch/beta/issues/03-dropped.md" ? { ...i, status: "needs-triage" } : i)),
+    contract,
+  );
+  assert.deepEqual(withTriage.yourQueue, [".scratch/alpha/issues/06-review-copy.md", ".scratch/beta/issues/03-dropped.md"]);
+  const noHuman = planBacklog(read(), { ...contract, status: { ...contract.status, human: [] } });
+  assert.deepEqual(noHuman.yourQueue, []);
 });

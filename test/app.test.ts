@@ -73,3 +73,18 @@ test("backlog explains why it cannot be read", async () => {
   assert.equal(bad.status, 409);
   assert.ok(((await bad.json()) as any).errors.length > 1);
 });
+
+test("issue detail returns the planned issue and its markdown", async () => {
+  const res = await backlogApp.request("/api/targets/fixture/issue?path=.scratch/alpha/issues/02-notes.md");
+  assert.equal(res.status, 200);
+  const body = (await res.json()) as any;
+  assert.equal(body.issue.status, "done");
+  assert.match(body.markdown, /## Comments\n\n2026-09-21/);
+});
+
+test("issue detail refuses paths outside the backlog", async () => {
+  for (const path of ["factory.config.json", "../../../etc/passwd", ".scratch/alpha/issues/../../../factory.config.json"]) {
+    const res = await backlogApp.request(`/api/targets/fixture/issue?path=${encodeURIComponent(path)}`);
+    assert.equal(res.status, 404, path);
+  }
+});

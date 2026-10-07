@@ -28,7 +28,7 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
     "neverPick": ["needs-info", "needs-human", "ready-for-human", "wontfix", "needs-triage"]
   },
   "dependsOn": "^Depends on ([0-9, ]+)",
-  "independent": "^Independent\\.",
+  "independent": "\\bIndependent\\.",
   "comments": "## Comments",
   "acceptance": "## Acceptance",
   "loops": {

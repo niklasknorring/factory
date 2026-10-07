@@ -1,77 +1,13 @@
-import { useEffect, useState } from "react";
-import { load, statusLabel, type BacklogPlan, type Load, type PlannedIssue, type TargetView } from "./api.ts";
+import { fmtList, fmtNumber, statusLabel, type BacklogPlan, type PlannedIssue } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
+import { linkTo, type Place } from "./nav.ts";
 
-export function Board({ target }: { target: TargetView | null }) {
-  const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
-  const ready = target?.reachable && target.contract?.state === "valid";
+type Go = (p: Place) => void;
 
-  useEffect(() => {
-    if (!target || !ready) return;
-    let live = true;
-    setPlan({ state: "loading" });
-    load<BacklogPlan>(`/api/targets/${encodeURIComponent(target.name)}/backlog`).then((p) => live && setPlan(p));
-    return () => {
-      live = false;
-    };
-  }, [target?.name, ready]);
-
-  if (!target) {
-    return (
-      <main className="board">
-        <p className="empty">Choose a target to see its backlog.</p>
-      </main>
-    );
-  }
-
-  return (
-    <main className="board" aria-labelledby="board-title">
-      <h2 id="board-title" className="board-heading">
-        {target.name}
-      </h2>
-      {!ready ? (
-        <NotReady target={target} />
-      ) : plan.state === "loading" ? (
-        <p className="empty">Reading the backlog…</p>
-      ) : plan.state === "error" ? (
-        <Problem title="The backlog can't be read" errors={plan.errors} />
-      ) : (
-        <Backlog plan={plan.data} />
-      )}
-    </main>
-  );
-}
-
-function NotReady({ target }: { target: TargetView }) {
-  if (!target.reachable) {
-    return <Problem title="The target folder doesn't exist" errors={[`Check the path in factory.json: ${target.path}`]} />;
-  }
-  if (target.contract?.state === "invalid") {
-    return <Problem title="factory.config.json has problems" errors={target.contract.errors} />;
-  }
-  return (
-    <p className="empty">
-      Add a factory.config.json to {target.path} to show its backlog here. The factory's README describes the format.
-    </p>
-  );
-}
-
-function Problem({ title, errors }: { title: string; errors: string[] }) {
-  return (
-    <section className="problem" role="alert">
-      <h3>{title}</h3>
-      <ul>
-        {errors.map((e) => (
-          <li key={e}>{e}</li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-function Backlog({ plan }: { plan: BacklogPlan }) {
+export function Board({ target, plan, go }: { target: string; plan: BacklogPlan; go: Go }) {
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   const next = plan.pickOrder.slice(0, 5).map((p) => byPath.get(p)!);
+  const open = (i: PlannedIssue) => linkTo({ target, view: "board", issue: i.path }, go);
 
   return (
     <>
@@ -92,7 +28,9 @@ function Backlog({ plan }: { plan: BacklogPlan }) {
           <ol>
             {next.map((i) => (
               <li key={i.path}>
-                <span className="issue-number">{fmtNumber(i)}</span> {i.title}
+                <a className="quiet-link" {...open(i)}>
+                  <span className="issue-number">{fmtNumber(i)}</span> {i.title}
+                </a>
                 <span className="next-feature">{i.feature}</span>
               </li>
             ))}
@@ -111,7 +49,7 @@ function Backlog({ plan }: { plan: BacklogPlan }) {
                 <h4 className="feature-name">{feature || "(no feature)"}</h4>
                 <ul className="cards">
                   {issues.map((i) => (
-                    <Card key={i.path} issue={i} next={i.path === plan.pickOrder[0]} />
+                    <Card key={i.path} issue={i} next={i.path === plan.pickOrder[0]} link={open(i)} />
                   ))}
                 </ul>
               </div>
@@ -123,21 +61,24 @@ function Backlog({ plan }: { plan: BacklogPlan }) {
   );
 }
 
-function Card({ issue, next }: { issue: PlannedIssue; next: boolean }) {
+function Card({ issue, next, link }: { issue: PlannedIssue; next: boolean; link: ReturnType<typeof linkTo> }) {
   const { pick } = issue;
   return (
-    <li className="card" title={issue.path}>
+    <li className="card">
       <div className="card-title">
         <Lamp tone={issue.tone} />
         <span className="issue-number">{fmtNumber(issue)}</span>
-        <span>{issue.title}</span>
+        {/* The link stretches over the whole card (see .card-link::after). */}
+        <a className="card-link" {...link}>
+          {issue.title}
+        </a>
       </div>
-      {(next || pick.state === "blocked" || issue.statusDate || !issue.hasAcceptance) && (
+      {(next || pick.state === "blocked" || issue.statusDate || (!issue.hasAcceptance && issue.tone === "ready")) && (
         <p className="card-meta">
-          {next && <span className="tag tag-next">Runs next</span>}
-          {pick.state === "blocked" && pick.waitingOn.length > 0 && <span>Blocked by {list(pick.waitingOn)}</span>}
+          {next && <span className="tag-next">Runs next</span>}
+          {pick.state === "blocked" && pick.waitingOn.length > 0 && <span>Blocked by {fmtList(pick.waitingOn)}</span>}
           {pick.state === "blocked" && pick.missing.length > 0 && (
-            <span className="warn">Depends on {list(pick.missing)}, which doesn't exist</span>
+            <span className="warn">Depends on {fmtList(pick.missing)}, which doesn't exist</span>
           )}
           {issue.statusDate && <span>{issue.statusDate}</span>}
           {!issue.hasAcceptance && issue.tone === "ready" && <span>No acceptance section</span>}
@@ -151,11 +92,8 @@ function laneTone(issues: PlannedIssue[]) {
   return issues.find((i) => i.tone !== "idle")?.tone ?? "idle";
 }
 
-function groupByFeature(issues: PlannedIssue[]): [string, PlannedIssue[]][] {
+export function groupByFeature(issues: PlannedIssue[]): [string, PlannedIssue[]][] {
   const m = new Map<string, PlannedIssue[]>();
   for (const i of issues) m.set(i.feature, [...(m.get(i.feature) ?? []), i]);
   return [...m.entries()];
 }
-
-const fmtNumber = (i: PlannedIssue) => (i.number === null ? "—" : String(i.number).padStart(2, "0"));
-const list = (ns: number[]) => ns.map((n) => String(n).padStart(2, "0")).join(", ");

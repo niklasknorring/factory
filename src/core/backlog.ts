@@ -36,6 +36,8 @@ export type BacklogPlan = {
   pickOrder: string[];
   /** Non-empty lanes in the contract's order; issues without a status line last. */
   lanes: Lane[];
+  /** Paths of issues whose status means "the owner's turn", by feature then number. */
+  yourQueue: string[];
 };
 
 export type BacklogResult = { ok: true; issues: Issue[] } | { ok: false; errors: string[] };
@@ -137,7 +139,17 @@ export function planBacklog(issues: Issue[], contract: TargetContract): BacklogP
     .map((status) => ({ status, issues: planned.filter((i) => i.status === status) }))
     .filter((l) => l.issues.length > 0);
 
-  return { issues: planned, pickOrder, lanes };
+  const yourQueue = planned
+    .filter((i) => i.status !== null && s.human.includes(i.status))
+    .sort(
+      (a, b) =>
+        (a.feature < b.feature ? -1 : a.feature > b.feature ? 1 : 0) ||
+        (a.number ?? Infinity) - (b.number ?? Infinity) ||
+        (a.path < b.path ? -1 : 1),
+    )
+    .map((i) => i.path);
+
+  return { issues: planned, pickOrder, lanes, yourQueue };
 }
 
 /** "04 — Render parity" in file 04-… → "Render parity"; the number is shown separately. */
