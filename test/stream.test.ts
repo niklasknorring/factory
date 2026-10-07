@@ -21,6 +21,23 @@ test("a recorded run parses into init, hooks, tool call, result and final text",
   assert.equal(result.costUsd, 0.3302604);
   assert.equal(result.turns, 2);
   assert.match(result.text, /Probe/);
+  assert.deepEqual(result.permissionDenials, []);
+});
+
+test("permission denials in the result are kept with a readable summary", () => {
+  // Shape recorded from claude 2.1.292 refusing an unapproved Bash call in -p mode.
+  const [r] = parseStreamLine(
+    JSON.stringify({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      session_id: "s",
+      result: "Not allowed.",
+      permission_denials: [{ tool_name: "Bash", tool_use_id: "toolu_1", tool_input: { command: "touch x", description: "probe" } }],
+    }),
+  );
+  assert.ok(r?.kind === "result");
+  assert.deepEqual(r.permissionDenials, [{ tool: "Bash", summary: "touch x" }]);
 });
 
 test("an error result is not ok", () => {

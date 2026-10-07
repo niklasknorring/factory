@@ -42,7 +42,7 @@ const issueText = (path: string) => readFileSync(join(path, ISSUE), "utf8");
 test("truthful work passes every gate and the run is done", async () => {
   const { run, phases, gates } = await runWith("complete");
   assert.equal(run.status, "done", run.error ?? "");
-  assert.deepEqual(phases, ["preflight:done", "agent:done", "verify:done"]);
+  assert.deepEqual(phases, ["preflight:done", "agent:done", "stop-hook:done", "verify:done"]);
   assert.deepEqual(gates(0), {
     envelope_present: true,
     commit_exists: true,
@@ -58,7 +58,7 @@ test("truthful work passes every gate and the run is done", async () => {
 test("a claim the diff doesn't back fails envelope_matches_diff, and one correction fixes it", async () => {
   const { run, phases, gates, trace } = await runWith("lie", "tidy");
   assert.equal(run.status, "done", run.error ?? "");
-  assert.deepEqual(phases, ["preflight:done", "agent:done", "verify:failed", "correct:done", "verify:done"]);
+  assert.deepEqual(phases, ["preflight:done", "agent:done", "stop-hook:done", "verify:failed", "correct:done", "stop-hook:done", "verify:done"]);
   assert.equal(gates(0).envelope_matches_diff, false);
   const detail = trace.gateResults(run.id).find((g) => g.name === "envelope_matches_diff")!.detail;
   assert.match(detail, /claimed but not changed: src\/ghost\.ts/);
@@ -97,7 +97,7 @@ test("the correction resumes the same session with the failed checks in its prom
 test("still wrong after the correction: the factory escalates, stashes leftovers, commits only the issue", async () => {
   const { run, path, phases } = await runWith("lie-dirty", "lie");
   assert.equal(run.status, "escalated");
-  assert.deepEqual(phases, ["preflight:done", "agent:done", "verify:failed", "correct:done", "verify:failed", "escalate:done"]);
+  assert.deepEqual(phases, ["preflight:done", "agent:done", "stop-hook:done", "verify:failed", "correct:done", "stop-hook:done", "verify:failed", "escalate:done"]);
   assert.match(run.error!, /escalated by the factory: .*envelope_matches_diff/);
 
   const text = issueText(path);
@@ -138,7 +138,7 @@ test("an agent escalation that is complete is recorded as escalated, without cor
   const { run, phases, gates } = await runWith("escalate");
   assert.equal(run.status, "escalated");
   assert.match(run.error!, /escalated by the agent: Which table should this use\?/);
-  assert.deepEqual(phases, ["preflight:done", "agent:done", "verify:done"]);
+  assert.deepEqual(phases, ["preflight:done", "agent:done", "stop-hook:done", "verify:done"]);
   assert.deepEqual(gates(0), { envelope_present: true, status_is: true, question_written: true, tree_clean: true });
 });
 
@@ -146,6 +146,6 @@ test("a sloppy agent escalation (nothing committed, no question) is corrected", 
   const { run, gates, phases } = await runWith("escalate-sloppy", "escalate-sloppy");
   assert.equal(gates(0).question_written, false);
   assert.equal(gates(0).tree_clean, false);
-  assert.deepEqual(phases.slice(-3), ["correct:done", "verify:failed", "escalate:done"]);
+  assert.deepEqual(phases.slice(-4), ["correct:done", "stop-hook:done", "verify:failed", "escalate:done"]);
   assert.equal(run.status, "escalated");
 });

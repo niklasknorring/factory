@@ -3,8 +3,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent } from "./stream.ts";
 
-export type RunStatus = "running" | "done" | "failed" | "aborted" | "escalated";
-export type PhaseName = "preflight" | "agent" | "verify" | "correct" | "escalate";
+export type RunStatus = "running" | "done" | "failed" | "aborted" | "escalated" | "timed-out";
+export type PhaseName = "preflight" | "agent" | "stop-hook" | "verify" | "correct" | "escalate";
 export type PhaseStatus = "running" | "done" | "failed" | "aborted";
 
 export type Run = {

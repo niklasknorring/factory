@@ -5,6 +5,7 @@
 // FAKE_HANG=1: replay all but the result line, then commit one file, leave one uncommitted,
 //   start a child `sleep` in the same process group (like a dev server), and never exit.
 //   FAKE_PID_FILE receives the child's pid.
+// FAKE_TAIL_MS: after the result line, act like a slow Stop hook: print hook events, wait, then exit.
 // FAKE_IGNORE_TERM=1: ignore SIGTERM, so only the SIGKILL fallback can end it.
 import { execFileSync, spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -29,6 +30,13 @@ if (FAKE_HANG) {
   if (FAKE_PID_FILE) writeFileSync(FAKE_PID_FILE, String(child.pid));
   setInterval(() => {}, 1 << 30); // a real handle: an unresolved promise alone lets node exit
   await new Promise(() => {});
+}
+if (process.env.FAKE_TAIL_MS) {
+  const hook = (subtype, extra = {}) =>
+    process.stdout.write(JSON.stringify({ type: "system", subtype, hook_id: "stop1", hook_name: "Stop", hook_event: "Stop", session_id: sid, ...extra }) + "\n");
+  hook("hook_started");
+  await new Promise((r) => setTimeout(r, Number(process.env.FAKE_TAIL_MS)));
+  hook("hook_response", { outcome: "success" });
 }
 process.stderr.write(Number(FAKE_EXIT) === 0 ? "" : "fake failure\n");
 process.exit(Number(FAKE_EXIT));

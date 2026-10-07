@@ -21,7 +21,18 @@ export type StartResult =
   /** `run` is present when the refusal came from preflight (it is recorded); absent for a busy target. */
   | { ok: false; reasons: string[]; dirty?: string[]; run?: Run };
 
-type Active = { runId: string; proc?: AgentProcess; stopping: boolean };
+type Active = {
+  runId: string;
+  proc?: AgentProcess;
+  stopping: boolean;
+  timedOut: boolean;
+  /** When the agent last printed anything; null outside agent work. */
+  lastOutputAt: number | null;
+  stalled: boolean;
+};
+
+/** What only the live runner knows about a run (not stored). */
+export type LiveState = { lastOutputAt: string | null; stalled: boolean; stallSeconds: number };
 type Result = Extract<AgentEvent, { kind: "result" }>;
 type AgentOutcome = { result: Result | undefined; exit: { code: number | null; signal: string | null; stderr: string; spawnError?: string } };
 
@@ -35,6 +46,8 @@ export type RunnerDeps = {
   stopGraceMs?: number;
   /** For dates written into issue files. */
   today?: () => string;
+  /** How often to look for a stalled agent. */
+  stallCheckMs?: number;
 };
 
 /**
@@ -67,11 +80,12 @@ export class Runner {
       prompt,
       sessionId: randomUUID(),
     });
-    const active: Active = { runId: run.id, stopping: false };
+    const active: Active = { runId: run.id, stopping: false, timedOut: false, lastOutputAt: null, stalled: false };
     this.#active.set(req.target.name, active);
     const changed = coalesce(() => bus?.publish({ type: "run-changed", runId: run.id, target: run.target }), 100);
     const release = () => {
       this.#active.delete(req.target.name);
+      this.#stallSeconds.delete(run.id);
       changed.cancel();
       bus?.publish({ type: "run-changed", runId: run.id, target: run.target });
     };
@@ -94,15 +108,49 @@ export class Runner {
     trace.setHeadAtStart(run.id, check.head);
 
     const ctx: RunCtx = { req, run, loop, head: check.head, active, changed, cost: null, turns: null };
+
+    // The whole run, agent start to last check, gets loop.timeoutSeconds; then it is stopped like a manual stop.
+    const timeout = setTimeout(() => {
+      active.timedOut = true;
+      this.stop(run.id);
+    }, loop.timeoutSeconds * 1000);
+    // Flag (never kill) an agent that has gone quiet; flip back when it speaks again.
+    const stallWatch = setInterval(() => {
+      const stalled = active.lastOutputAt !== null && Date.now() - active.lastOutputAt > loop.stallSeconds * 1000;
+      if (stalled !== active.stalled) {
+        active.stalled = stalled;
+        changed();
+      }
+      // Look at least twice per stall window, at most every 5 s.
+    }, this.deps.stallCheckMs ?? Math.min(5000, loop.stallSeconds * 500));
+
     const finished = this.#drive(ctx)
       .catch((e) => {
         trace.finishRun(run.id, { status: "failed", costUsd: ctx.cost, error: `driver error: ${(e as Error).message}` });
       })
-      .finally(release)
+      .finally(() => {
+        clearTimeout(timeout);
+        clearInterval(stallWatch);
+        release();
+      })
       .then(() => trace.getRun(run.id)!);
 
     return { ok: true, run: trace.getRun(run.id)!, finished };
   }
+
+  liveState(runId: string): LiveState | null {
+    for (const a of this.#active.values()) {
+      if (a.runId !== runId) continue;
+      return {
+        lastOutputAt: a.lastOutputAt === null ? null : new Date(a.lastOutputAt).toISOString(),
+        stalled: a.stalled,
+        stallSeconds: this.#stallSeconds.get(runId) ?? 600,
+      };
+    }
+    return null;
+  }
+
+  #stallSeconds = new Map<string, number>();
 
   /** Ask a running run to stop. Cleanup happens when the agent's process has exited. */
   stop(runId: string): boolean {
@@ -128,6 +176,8 @@ export class Runner {
 
     for (let corrections = 0; ; ) {
       const v = await this.#verifyPhase(ctx, corrections, outcome.result?.text ?? "");
+      // The timeout (or a stop) can land while the gate command runs.
+      if (ctx.active.stopping) return this.#abort(ctx);
       const step = nextStep({ verified: v.results.every((g) => g.passed), outcome: v.envelope?.outcome ?? null, corrections });
 
       if (step.do === "record") {
@@ -149,9 +199,17 @@ export class Runner {
     }
   }
 
+  /**
+   * One agent session (or a correction of it). Everything after the final result until the process
+   * exits is the target's Stop hook, which can take long; it gets its own phase.
+   */
   async #agentPhase(ctx: RunCtx, name: PhaseName, prompt: string, resume: boolean): Promise<AgentOutcome> {
     const { trace, executor } = this.deps;
-    const phase = trace.startPhase(ctx.run.id, name);
+    this.#stallSeconds.set(ctx.run.id, ctx.loop.stallSeconds);
+    const agentPhase = trace.startPhase(ctx.run.id, name);
+    let phase = agentPhase;
+    let tailPhase: number | null = null;
+    ctx.active.lastOutputAt = Date.now();
     ctx.changed();
     let result: Result | undefined;
     const proc = executor.start({
@@ -165,20 +223,32 @@ export class Runner {
     if (ctx.active.stopping) proc.stop(this.deps.stopGraceMs);
     for await (const line of proc.lines) {
       if (!line.trim()) continue;
+      if (tailPhase === null) ctx.active.lastOutputAt = Date.now();
       trace.appendRaw(ctx.run.id, line);
       for (const ev of parseStreamLine(line)) {
         trace.addEvent(ctx.run.id, phase, ev);
-        if (ev.kind === "result") result = ev;
+        if (ev.kind === "result" && tailPhase === null) {
+          result = ev;
+          trace.endPhase(agentPhase, ev.ok ? "done" : "failed");
+          tailPhase = phase = trace.startPhase(ctx.run.id, "stop-hook");
+          // A quiet Stop hook is expected, not a stall.
+          ctx.active.lastOutputAt = null;
+          ctx.active.stalled = false;
+        }
       }
       ctx.changed();
     }
     const exit = await proc.exited;
     ctx.active.proc = undefined;
+    ctx.active.lastOutputAt = null;
+    ctx.active.stalled = false;
     // Cost and turns accumulate over the agent and its corrections.
     if (result?.costUsd != null) ctx.cost = (ctx.cost ?? 0) + result.costUsd;
     if (result?.turns != null) ctx.turns = (ctx.turns ?? 0) + result.turns;
     const outcome = { result, exit };
-    trace.endPhase(phase, ctx.active.stopping ? "aborted" : agentOk(outcome) ? "done" : "failed");
+    const ended = ctx.active.stopping ? "aborted" : agentOk(outcome) ? "done" : "failed";
+    // Without a result the agent phase is still open; with one, the Stop hook phase is.
+    trace.endPhase(tailPhase ?? agentPhase, ended);
     return outcome;
   }
 
@@ -251,11 +321,12 @@ export class Runner {
     const { trace } = this.deps;
     // Leave the tree clean: park leftovers in a named stash, keep the agent's commits.
     const stash = await stashAll(ctx.req.target.path, `factory/${ctx.run.id}`);
+    const why = ctx.active.timedOut ? `timed out after ${ctx.loop.timeoutSeconds} s` : "stopped by the owner";
     trace.finishRun(ctx.run.id, {
-      status: "aborted",
+      status: ctx.active.timedOut ? "timed-out" : "aborted",
       costUsd: ctx.cost,
       turns: ctx.turns,
-      error: stash.error ? `stopped by the owner; stashing failed: ${stash.error}` : "stopped by the owner",
+      error: stash.error ? `${why}; stashing failed: ${stash.error}` : why,
       stash: stash.stashed,
       commits: await commitsSince(ctx.req.target.path, ctx.head),
     });

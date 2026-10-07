@@ -50,7 +50,7 @@ test("starting a run returns it; the run and its events can be read back by curs
 
   const view = await waitForStatus(app, run.id);
   assert.equal(view.run.status, "done");
-  assert.deepEqual(view.phases.map((p: any) => p.name), ["preflight", "agent", "verify"]);
+  assert.deepEqual(view.phases.map((p: any) => p.name), ["preflight", "agent", "stop-hook", "verify"]);
   assert.deepEqual(view.gates.map((g: any) => [g.name, g.passed]), [["stub", true]]);
 
   const all = ((await (await app.request(`/api/runs/${run.id}/events`)).json()) as any).events;

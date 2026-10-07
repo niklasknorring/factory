@@ -9,13 +9,19 @@ export const FIX = join(import.meta.dirname, "fixtures");
  * A fresh git repo (branch main, one commit, a local identity) holding a copy of the fixture target.
  * `gate` replaces the contract's gate command (the real one is riddarhuset2's npm script).
  */
-export function gitTarget({ gate = "true" }: { gate?: string } = {}): string {
+export function gitTarget({
+  gate = "true",
+  timeoutSeconds,
+  stallSeconds,
+}: { gate?: string; timeoutSeconds?: number; stallSeconds?: number } = {}): string {
   // realpath: on macOS the temp dir is reached through the /var -> /private/var symlink.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-target-")));
   cpSync(join(FIX, "target"), dir, { recursive: true });
   const contractFile = join(dir, "factory.config.json");
   const c = JSON.parse(readFileSync(contractFile, "utf8"));
   c.loops.issue.gate = gate;
+  if (timeoutSeconds !== undefined) c.loops.issue.timeoutSeconds = timeoutSeconds;
+  if (stallSeconds !== undefined) c.loops.issue.stallSeconds = stallSeconds;
   writeFileSync(contractFile, JSON.stringify(c, null, 2));
   const g = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
   g("init", "-q", "-b", "main");

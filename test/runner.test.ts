@@ -17,7 +17,7 @@ const FAKE = join(FIX, "fake-claude.mjs");
 const ISSUE = ".scratch/beta/issues/01-first.md";
 
 function setup(env: Record<string, string> = {}, command = [process.execPath, FAKE], verify?: RunnerDeps["verify"]) {
-  for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM"]) delete process.env[k];
+  for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM", "FAKE_TAIL_MS"]) delete process.env[k];
   Object.assign(process.env, { FAKE_TRANSCRIPT: TRANSCRIPT, FAKE_DELAY_MS: "0", FAKE_EXIT: "0" }, env);
   const path = gitTarget();
   const target = { name: "fixture", path };
@@ -73,7 +73,7 @@ test("a run passes preflight, stores every event, and keeps the raw stream verba
   assert.equal(readFileSync(trace.rawPath(run.id), "utf8"), expectedRaw);
 
   const phases = trace.phases(run.id);
-  assert.deepEqual(phases.map((p) => [p.name, p.status]), [["preflight", "done"], ["agent", "done"], ["verify", "done"]]);
+  assert.deepEqual(phases.map((p) => [p.name, p.status]), [["preflight", "done"], ["agent", "done"], ["stop-hook", "done"], ["verify", "done"]]);
   const events = trace.events(run.id);
   assert.deepEqual(events.map((e) => e.event.kind), ["hook", "hook", "other", "init", "tool_use", "tool_result", "text", "result"]);
   assert.ok(events.every((e) => e.phaseId === phases[1]!.id));
@@ -181,4 +181,75 @@ test("stop: an agent that ignores SIGTERM is killed after the grace period", asy
   const done = await finished;
   assert.equal(done.status, "aborted");
   assert.ok(Date.now() - t0 >= 250, "waited for the grace period before SIGKILL");
+});
+
+test("a slow Stop hook after the result is its own phase, with its events", async () => {
+  const { start, trace } = setup({ FAKE_TAIL_MS: "400" }, [process.execPath, FAKE], alwaysPasses);
+  const run = await started(await start()).finished;
+  assert.equal(run.status, "done");
+  const phases = trace.phases(run.id);
+  assert.deepEqual(phases.map((p) => `${p.name}:${p.status}`), ["preflight:done", "agent:done", "stop-hook:done", "verify:done"]);
+  const hook = phases[2]!;
+  assert.ok(Date.parse(hook.endedAt!) - Date.parse(hook.startedAt) >= 350, "the hook's time is on the hook phase");
+  const hookEvents = trace.events(run.id).filter((e) => e.phaseId === hook.id).map((e) => e.event.kind);
+  assert.deepEqual(hookEvents, ["hook", "hook"]);
+});
+
+test("a stop-hook that fails the exit code fails the run, and the hook phase shows it", async () => {
+  const { start, trace } = setup({ FAKE_TAIL_MS: "50", FAKE_EXIT: "1" }, [process.execPath, FAKE], alwaysPasses);
+  const run = await started(await start()).finished;
+  assert.equal(run.status, "failed");
+  assert.deepEqual(trace.phases(run.id).slice(1).map((p) => `${p.name}:${p.status}`), ["agent:done", "stop-hook:failed"]);
+});
+
+test("a run that exceeds timeoutSeconds is stopped, cleaned up and marked timed-out", async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), "factory-pid-")), "child.pid");
+  for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM", "FAKE_TAIL_MS"]) delete process.env[k];
+  Object.assign(process.env, { FAKE_TRANSCRIPT: TRANSCRIPT, FAKE_DELAY_MS: "0", FAKE_EXIT: "0", FAKE_HANG: "1", FAKE_PID_FILE: pidFile });
+  const path = gitTarget({ timeoutSeconds: 1 });
+  const s = loadContract(path);
+  if (s.state !== "valid") throw new Error("contract");
+  const b = readBacklog(path, s.contract);
+  if (!b.ok) throw new Error();
+  const issue = planBacklog(b.issues, s.contract).issues.find((i) => i.path === ISSUE)!;
+  const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-runner-")));
+  const runner = new Runner({ trace, executor: localExecutor([process.execPath, FAKE]), stopGraceMs: 200 });
+  const t0 = Date.now();
+  const st = await runner.start({ target: { name: "t", path }, contract: s.contract, issue });
+  assert.ok(st.ok);
+  const run = await st.finished;
+  assert.ok(Date.now() - t0 >= 900, "ran until the timeout");
+  assert.equal(run.status, "timed-out");
+  assert.match(run.error!, /timed out after 1 s/);
+  assert.equal(run.stash, `factory/${run.id}`);
+  assert.equal(gitOut(path, "status", "--porcelain"), "");
+  const childPid = Number(readFileSync(pidFile, "utf8"));
+  for (let i = 0; i < 50 && pidAlive(childPid); i++) await sleep(20);
+  assert.ok(!pidAlive(childPid));
+});
+
+test("a quiet agent is flagged as stalled, and the flag clears when it speaks again", async () => {
+  for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM", "FAKE_TAIL_MS"]) delete process.env[k];
+  Object.assign(process.env, { FAKE_TRANSCRIPT: TRANSCRIPT, FAKE_DELAY_MS: "500", FAKE_EXIT: "0" });
+  const path = gitTarget({ stallSeconds: 0.25 });
+  const s = loadContract(path);
+  if (s.state !== "valid") throw new Error("contract");
+  const b = readBacklog(path, s.contract);
+  if (!b.ok) throw new Error();
+  const issue = planBacklog(b.issues, s.contract).issues.find((i) => i.path === ISSUE)!;
+  const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-runner-")));
+  const runner = new Runner({ trace, executor: localExecutor([process.execPath, FAKE]), stallCheckMs: 50, verify: alwaysPasses });
+  const st = await runner.start({ target: { name: "t", path }, contract: s.contract, issue });
+  assert.ok(st.ok);
+  const seen: boolean[] = [];
+  const watch = setInterval(() => {
+    const live = runner.liveState(st.run.id);
+    if (live && seen.at(-1) !== live.stalled) seen.push(live.stalled);
+  }, 20);
+  const run = await st.finished;
+  clearInterval(watch);
+  assert.equal(run.status, "done");
+  assert.ok(seen.includes(true), `never flagged: ${JSON.stringify(seen)}`);
+  assert.ok(seen.indexOf(false, seen.indexOf(true)) !== -1, `flag never cleared: ${JSON.stringify(seen)}`);
+  assert.equal(runner.liveState(st.run.id), null, "no live state after the run");
 });

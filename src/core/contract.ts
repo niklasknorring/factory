@@ -3,7 +3,15 @@ import { join } from "node:path";
 
 export const CONTRACT_FILE = "factory.config.json";
 
-export type LoopSpec = { command: string; gate: string; timeoutSeconds: number; maxBudgetUsd?: number };
+export type LoopSpec = {
+  command: string;
+  gate: string;
+  /** The whole run, agent start to last check, must finish within this. */
+  timeoutSeconds: number;
+  maxBudgetUsd?: number;
+  /** Agent silence after which the UI flags the run as possibly stalled. Default 600. */
+  stallSeconds: number;
+};
 
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
@@ -140,10 +148,13 @@ export function parseContract(text: string): ContractResult {
       if (budget !== undefined && (typeof budget !== "number" || !(budget > 0))) {
         errors.push(`${at}.maxBudgetUsd must be a positive number`);
       }
+      const stall = l.stallSeconds ?? 600;
+      if (typeof stall !== "number" || !(stall > 0)) errors.push(`${at}.stallSeconds must be a positive number`);
       loops[name] = {
         command,
         gate: str(l.gate, `${at}.gate`),
         timeoutSeconds: t as number,
+        stallSeconds: stall as number,
         ...(typeof budget === "number" ? { maxBudgetUsd: budget } : {}),
       };
     }

@@ -18,6 +18,8 @@ export type AgentEvent =
       durationMs: number | null;
       turns: number | null;
       text: string;
+      /** Tool calls headless mode refused because nothing allowed them. */
+      permissionDenials: { tool: string; summary: string }[];
     }
   | { kind: "other"; type: string; subtype?: string };
 
@@ -77,6 +79,9 @@ export function parseStreamLine(line: string): AgentEvent[] {
           durationMs: num(e.duration_ms),
           turns: num(e.num_turns),
           text: str(e.result),
+          permissionDenials: Array.isArray(e.permission_denials)
+            ? e.permission_denials.map((d: any) => ({ tool: str(d?.tool_name), summary: toolSummary(str(d?.tool_name), d?.tool_input) }))
+            : [],
         },
       ];
 

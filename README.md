@@ -48,6 +48,13 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   issue with that number in the same feature.
 - `human` (optional) marks statuses that mean it is your turn;
   `acceptance` (optional) defaults to `## Acceptance`.
+- `status.format` (optional, `{ plain, dated }`) is how the factory writes a
+  status line when it escalates or triages; defaults `Status: {status}` and
+  `Status: {status} ({date})`. It must read back with `status.pattern`.
+- Per loop: `timeoutSeconds` caps the whole run (it is then stopped and
+  cleaned up like a manual stop); `stallSeconds` (default 600) is how long
+  the agent may be silent before the run page warns; `maxBudgetUsd` is passed
+  to `--max-budget-usd`.
 - An issue runs when its status is pickable and every dependency is `done`.
   Order: `Independent.` issues first, then the lowest number.
 
@@ -61,6 +68,10 @@ and so do your user-level ones.
 
 - Run history: `dataDir/factory.sqlite`; the raw stream of each run:
   `dataDir/runs/<run id>.jsonl`.
+- After the agent's final result, the run stays in a "Stop hook" phase until
+  the process exits, so a slow Stop hook in the target is visible as such.
+- Tool calls that headless mode refused are listed on the run page; allow
+  them in the target's `.claude/settings.json` if the loop needs them.
 - Cost is shown as the API-equivalent figure Claude Code reports. On a Claude
   plan it counts toward usage limits rather than being billed.
 - `FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]'` swaps in a fake

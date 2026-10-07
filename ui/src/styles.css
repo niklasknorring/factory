@@ -650,6 +650,24 @@ button {
   color: var(--panel);
 }
 
+.stall {
+  margin: calc(var(--space) * 2) 0 0;
+  padding: var(--space) calc(var(--space) * 1.5);
+  border-left: 3px solid var(--lamp-running);
+  background: var(--panel);
+}
+
+.denials ul {
+  margin: 0 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+/* Beats `.issue-facts dd { display: flex }`: list, then hint, stacked. */
+.issue-facts dd.denials {
+  display: block;
+}
+
 .commits ul {
   margin: 0;
   padding: 0;

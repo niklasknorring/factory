@@ -82,7 +82,19 @@ export function RunPage({
     failed: "Failed",
     aborted: "Stopped",
     escalated: "Escalated, waiting on you",
+    "timed-out": "Timed out",
   }[run.status];
+  // The same refusal can recur in a correction; list each tool call once.
+  const denials = [
+    ...new Map(
+      events
+        .flatMap((e) => (e.event.kind === "result" ? e.event.permissionDenials ?? [] : []))
+        .map((d) => [`${d.tool}\u0000${d.summary}`, d] as const),
+    ).values(),
+  ];
+  const currentPhase = phases.at(-1);
+  // Date.now(), not the ticking `now`: the tick can lag behind the agent's last output.
+  const stalledFor = view.live?.stalled && view.live.lastOutputAt ? Date.now() - Date.parse(view.live.lastOutputAt) : null;
 
   return (
     <article className="run" aria-labelledby="run-title">
@@ -112,6 +124,23 @@ export function RunPage({
             <div>
               <dt>Why</dt>
               <dd className="warn">{run.error}</dd>
+            </div>
+          )}
+          {denials.length > 0 && (
+            <div>
+              <dt>Denied</dt>
+              <dd className="denials">
+                <ul>
+                  {denials.map((d, i) => (
+                    <li key={i}>
+                      <strong>{d.tool}</strong> {d.summary}
+                    </li>
+                  ))}
+                </ul>
+                <span className="hint">
+                  Headless runs can't ask for approval. Allow these in the target's .claude/settings.json if the loop needs them.
+                </span>
+              </dd>
             </div>
           )}
           <div>
@@ -171,7 +200,7 @@ export function RunPage({
           {phases.map((p) => (
             <li key={p.id}>
               <Lamp tone={p.status === "running" ? "running" : p.status === "done" ? "ready" : "stop"} />
-              <span className="phase-name">{p.name}</span>
+              <span className="phase-name">{PHASE_NAMES[p.name] ?? p.name}</span>
               <span className="phase-time">
                 {fmtDuration((p.endedAt ? Date.parse(p.endedAt) : now) - Date.parse(p.startedAt))}
               </span>
@@ -180,6 +209,16 @@ export function RunPage({
         </ol>
       </section>
 
+      {stalledFor !== null && (
+        <p className="stall" role="status">
+          No output from the agent for {fmtDuration(stalledFor)}. It may be running a long command, or it may be stuck.
+          Stop it if it doesn't recover.
+        </p>
+      )}
+      {run.status === "running" && currentPhase?.name === "stop-hook" && (
+        <p className="hint">The agent is done; the target's Stop hook is running. This can take a while.</p>
+      )}
+
       {view.gates.length > 0 && <Checks gates={view.gates} />}
 
       <section aria-labelledby="events-title">
@@ -187,11 +226,22 @@ export function RunPage({
           What the agent did <span className="lane-count">{plural(events.filter((e) => e.event.kind === "tool_use").length, "tool call")}</span>
         </h4>
         <Timeline events={events} phases={phases} />
-        {run.status === "running" && <p className="empty">Waiting for the agent…</p>}
+        {run.status === "running" && currentPhase?.name !== "stop-hook" && currentPhase?.name !== "verify" && (
+          <p className="empty">Waiting for the agent…</p>
+        )}
       </section>
     </article>
   );
 }
+
+const PHASE_NAMES: Record<string, string> = {
+  preflight: "Preflight",
+  agent: "Agent",
+  "stop-hook": "Stop hook",
+  verify: "Checks",
+  correct: "Correction",
+  escalate: "Escalation",
+};
 
 const GATE_NAMES: Record<string, string> = {
   envelope_present: "Result block",
@@ -330,6 +380,8 @@ function renderEvent(
               <li key={id} className={e.ok ? "tl-result" : "tl-result tl-error"}>
                 {e.ok ? "Agent finished" : `Agent stopped: ${e.subtype}`}
                 {e.durationMs !== null && ` after ${fmtDuration(e.durationMs)}`}.
+                {(e.permissionDenials?.length ?? 0) > 0 &&
+                  ` ${plural(e.permissionDenials.length, "tool call")} denied permission.`}
               </li>
             );
           default:
