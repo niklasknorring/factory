@@ -42,7 +42,7 @@ export function IssuePage({
 
   const backLink = (
     <a className="back" {...linkTo(back, go)}>
-      Back to {back.view === "queue" ? "your queue" : "the board"}
+      Back to {back.view === "queue" ? "your queue" : back.view === "inbox" ? "the inbox" : "the board"}
     </a>
   );
 

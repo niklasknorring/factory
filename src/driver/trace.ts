@@ -163,6 +163,16 @@ export class TraceStore {
     return row ? toRun(row) : null;
   }
 
+  /** The newest run of an issue, optionally only with a given status. */
+  lastRunForIssue(target: string, issue: string, status?: RunStatus): Run | null {
+    const row = (
+      status
+        ? this.db.prepare(`SELECT * FROM runs WHERE target = ? AND issue = ? AND status = ? ORDER BY started_at DESC LIMIT 1`).get(target, issue, status)
+        : this.db.prepare(`SELECT * FROM runs WHERE target = ? AND issue = ? ORDER BY started_at DESC LIMIT 1`).get(target, issue)
+    ) as Record<string, any> | undefined;
+    return row ? toRun(row) : null;
+  }
+
   phases(runId: string): Phase[] {
     return (this.db.prepare(`SELECT * FROM phases WHERE run_id = ? ORDER BY id`).all(runId) as Record<string, any>[]).map((p) => ({
       id: p.id,

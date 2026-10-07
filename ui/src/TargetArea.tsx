@@ -4,6 +4,7 @@ import { Board } from "./Board.tsx";
 import { IssuePage } from "./IssuePage.tsx";
 import { Problem } from "./Problem.tsx";
 import { Queue } from "./Queue.tsx";
+import { Inbox } from "./Inbox.tsx";
 import { RunPage } from "./RunPage.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -50,6 +51,7 @@ export function TargetArea({
   }
 
   const queueCount = plan.state === "ready" ? plan.data.yourQueue.length : null;
+  const inboxCount = plan.state === "ready" ? plan.data.inbox.length : null;
   const at = (view: Place["view"]): Place => ({ target: target.name, view, issue: null });
   // Run buttons show only when nothing is running on this target.
   const canRun = !target.activeRun;
@@ -67,6 +69,9 @@ export function TargetArea({
             </a>
             <a {...linkTo(at("queue"), go)} aria-current={place.view === "queue" && !place.issue ? "page" : undefined}>
               Your queue{queueCount !== null && <span className="tab-count">{queueCount}</span>}
+            </a>
+            <a {...linkTo(at("inbox"), go)} aria-current={place.view === "inbox" && !place.issue ? "page" : undefined}>
+              Inbox{inboxCount !== null && <span className={inboxCount ? "tab-count tab-count-stop" : "tab-count"}>{inboxCount}</span>}
             </a>
           </nav>
         )}
@@ -88,6 +93,8 @@ export function TargetArea({
         <Problem title="The backlog can't be read" errors={plan.errors} />
       ) : place.issue ? (
         <IssuePage target={target.name} path={place.issue} plan={plan.data} back={at(place.view)} go={go} version={version} canRun={canRun} />
+      ) : place.view === "inbox" ? (
+        <Inbox target={target.name} version={version} canAnswer={canRun} go={go} />
       ) : place.view === "queue" ? (
         <Queue target={target.name} plan={plan.data} go={go} />
       ) : (

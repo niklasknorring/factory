@@ -53,3 +53,13 @@ test("the contract rejects a status.format its pattern can't read back", () => {
   assert.ok(!res.ok);
   assert.match(res.errors.join(" "), /status\.format\.plain "State: \{status\}" does not read back/);
 });
+
+test("lastComment: from the last dated line to the end, plain or as a heading", async () => {
+  const { lastComment } = await import("../src/core/issue-writer.ts");
+  assert.equal(
+    lastComment(read("beta/issues/02-needs-answer.md"), contract),
+    "### 2026-10-06 — Escalated by the agent\n\nWhich table should notes live in: `Note` or `EntryNote`?",
+  );
+  assert.equal(lastComment(read("alpha/issues/02-notes.md"), contract), "2026-09-21 — built in the first loop run.");
+  assert.equal(lastComment(read("alpha/issues/01-annotation-anchor.md"), contract), "");
+});

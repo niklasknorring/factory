@@ -67,7 +67,7 @@ export function RunPage({
 
   const backLink = (
     <a className="back" {...linkTo(back, go)}>
-      Back to {back.issue ? "the issue" : "the board"}
+      Back to {back.issue ? "the issue" : back.view === "inbox" ? "the inbox" : back.view === "queue" ? "your queue" : "the board"}
     </a>
   );
   if (error) return <>{backLink}<Problem title="This run can't be shown" errors={error} /></>;

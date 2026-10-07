@@ -7,6 +7,8 @@ import type { LiveState, Runner } from "../driver/runner.ts";
 import type { Phase, Run, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
 import { allowTool } from "../driver/allow.ts";
+import { editIssue } from "../driver/issue-edit.ts";
+import { lastComment } from "../core/issue-writer.ts";
 import type { FactoryConfig } from "./config.ts";
 import { loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
@@ -26,14 +28,26 @@ export type TargetView = {
 export type RunView = { run: Run; phases: Phase[]; gates: StoredGate[]; live: LiveState | null };
 export type RunEvents = { events: StoredEvent[] };
 
+export type InboxItem = {
+  issue: PlannedIssue;
+  /** The newest comment, normally the question that escalated it. */
+  question: string;
+  run: { id: string; status: string; startedAt: string } | null;
+};
+
 export type LoopTools = { allowedTools: string[]; disallowedTools: string[] };
 
-export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore };
+export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore; today?: () => string };
 
 export type IssueDetail = { issue: PlannedIssue; markdown: string };
 
+function isoToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, trace }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, trace, today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
@@ -110,6 +124,50 @@ export function createApp(config: FactoryConfig, { bus, runner, trace }: AppDeps
     // A run owns the working tree while it runs; don't commit under it.
     if (runner?.isActive(target.name)) return c.json({ errors: ["a run is active on this target; allow it when the run is over"] }, 409);
     const r = await allowTool(target.path, body.loop, body.pattern.trim());
+    return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
+  });
+
+  app.get("/api/targets/:name/inbox", (c) => {
+    const b = backlogOf(c.req.param("name"));
+    if (!b.ok) return c.json({ errors: b.errors }, b.status);
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return c.json({ errors: ["the contract is invalid"] }, 409);
+    const items = b.plan.inbox.map((path): InboxItem => {
+      const issue = b.plan.issues.find((i) => i.path === path)!;
+      const r = trace?.lastRunForIssue(b.target.name, path);
+      return {
+        issue,
+        question: lastComment(readFileSync(join(b.target.path, path), "utf8"), contract.contract),
+        run: r ? { id: r.id, status: r.status, startedAt: r.startedAt } : null,
+      };
+    });
+    return c.json(items);
+  });
+
+  // Answer an escalation: add the owner's answer and, if asked, send the issue back to the agent.
+  app.post("/api/targets/:name/answer", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; answer?: unknown; requeue?: unknown } | null;
+    if (typeof body?.issue !== "string" || typeof body?.answer !== "string" || !body.answer.trim()) {
+      return c.json({ errors: ['send {"issue": "<path>", "answer": "<text>", "requeue": true}'] }, 400);
+    }
+    const b = backlogOf(c.req.param("name"));
+    if (!b.ok) return c.json({ errors: b.errors }, b.status);
+    if (!b.plan.inbox.includes(body.issue)) return c.json({ errors: [`${body.issue} is not waiting on an answer`] }, 409);
+    if (runner?.isActive(b.target.name)) return c.json({ errors: ["a run is active on this target; answer when it is over"] }, 409);
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return c.json({ errors: ["the contract is invalid"] }, 409);
+    const requeue = body.requeue !== false;
+    const r = await editIssue(
+      b.target.path,
+      contract.contract,
+      body.issue,
+      {
+        comment: `Answer from the owner:\n\n${body.answer.trim()}`,
+        ...(requeue ? { status: contract.contract.status.pickable[0]! } : {}),
+      },
+      today(),
+      `answer ${body.issue}`,
+    );
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
   });
 

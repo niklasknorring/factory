@@ -38,6 +38,8 @@ export type BacklogPlan = {
   lanes: Lane[];
   /** Paths of issues whose status means "the owner's turn", by feature then number. */
   yourQueue: string[];
+  /** Paths of escalated issues (waiting on an answer), by feature then number. */
+  inbox: string[];
 };
 
 export type BacklogResult = { ok: true; issues: Issue[] } | { ok: false; errors: string[] };
@@ -139,17 +141,14 @@ export function planBacklog(issues: Issue[], contract: TargetContract): BacklogP
     .map((status) => ({ status, issues: planned.filter((i) => i.status === status) }))
     .filter((l) => l.issues.length > 0);
 
-  const yourQueue = planned
-    .filter((i) => i.status !== null && s.human.includes(i.status))
-    .sort(
-      (a, b) =>
-        (a.feature < b.feature ? -1 : a.feature > b.feature ? 1 : 0) ||
-        (a.number ?? Infinity) - (b.number ?? Infinity) ||
-        (a.path < b.path ? -1 : 1),
-    )
-    .map((i) => i.path);
+  const byFeatureThenNumber = (a: PlannedIssue, b: PlannedIssue) =>
+    (a.feature < b.feature ? -1 : a.feature > b.feature ? 1 : 0) ||
+    (a.number ?? Infinity) - (b.number ?? Infinity) ||
+    (a.path < b.path ? -1 : 1);
+  const withStatusIn = (set: string[]) =>
+    planned.filter((i) => i.status !== null && set.includes(i.status)).sort(byFeatureThenNumber).map((i) => i.path);
 
-  return { issues: planned, pickOrder, lanes, yourQueue };
+  return { issues: planned, pickOrder, lanes, yourQueue: withStatusIn(s.human), inbox: withStatusIn(s.escalated) };
 }
 
 /** "04 — Render parity" in file 04-… → "Render parity"; the number is shown separately. */

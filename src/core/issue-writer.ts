@@ -42,3 +42,15 @@ export function commentsOf(text: string, contract: TargetContract): string {
   const i = lines.findIndex((l) => l.trim() === contract.comments);
   return i === -1 ? "" : lines.slice(i + 1).join("\n").trim();
 }
+
+/**
+ * The newest comment: from the last line under Comments that starts with a date
+ * ("2026-10-07 — …" or "### 2026-10-07 — …") to the end. "" when there is none.
+ */
+export function lastComment(text: string, contract: TargetContract): string {
+  const lines = commentsOf(text, contract).split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^(#+\s*)?\d{4}-\d{2}-\d{2}\b/.test(lines[i]!)) return lines.slice(i).join("\n").trim();
+  }
+  return lines.join("\n").trim();
+}
