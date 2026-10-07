@@ -8,7 +8,8 @@ export type StartOptions = {
   sessionId: string;
   /** Continue `sessionId` (a correction) instead of starting it. */
   resume?: boolean;
-  maxBudgetUsd?: number;
+  /** Extra flags from the loop (budget, permissions, setting sources); see `agentFlags`. */
+  flags?: string[];
 };
 
 export type Exit = { code: number | null; signal: string | null; stderr: string; spawnError?: string };
@@ -36,10 +37,9 @@ const STDERR_CAP = 20_000;
  */
 export function localExecutor(command: string[] = ["claude"]): Executor {
   return {
-    start({ cwd, prompt, sessionId, resume, maxBudgetUsd }) {
+    start({ cwd, prompt, sessionId, resume, flags = [] }) {
       const [bin, ...pre] = command;
-      const args = [...pre, "-p", prompt, "--output-format", "stream-json", "--verbose", resume ? "--resume" : "--session-id", sessionId];
-      if (maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(maxBudgetUsd));
+      const args = [...pre, "-p", prompt, "--output-format", "stream-json", "--verbose", resume ? "--resume" : "--session-id", sessionId, ...flags];
 
       // detached: the agent gets its own process group, so stop() can end its children too.
       const child = spawn(bin!, args, { cwd, detached: true, stdio: ["ignore", "pipe", "pipe"] });

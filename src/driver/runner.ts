@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PlannedIssue } from "../core/backlog.ts";
-import type { LoopSpec, TargetContract } from "../core/contract.ts";
+import { agentFlags, type LoopSpec, type TargetContract } from "../core/contract.ts";
 import { appendComment, setStatus } from "../core/issue-writer.ts";
 import { correctionPrompt, nextStep, type GateResult } from "../core/runflow.ts";
 import type { Target } from "../server/config.ts";
@@ -217,7 +217,7 @@ export class Runner {
       prompt,
       sessionId: ctx.run.sessionId,
       resume,
-      ...(ctx.loop.maxBudgetUsd !== undefined ? { maxBudgetUsd: ctx.loop.maxBudgetUsd } : {}),
+      flags: agentFlags(ctx.loop),
     });
     ctx.active.proc = proc;
     if (ctx.active.stopping) proc.stop(this.deps.stopGraceMs);

@@ -67,6 +67,7 @@ test("a run passes preflight, stores every event, and keeps the raw stream verba
   assert.deepEqual(argv.slice(0, 2), ["-p", `/issue-loop ${ISSUE}`]);
   assert.equal(argv[argv.indexOf("--session-id") + 1], run.sessionId);
   assert.ok(argv.includes("stream-json") && argv.includes("--verbose"));
+  assert.ok(!argv.includes("--allowedTools"), "no loop options, no extra flags");
   assert.equal(cwd, path);
 
   const expectedRaw = readFileSync(TRANSCRIPT, "utf8").replaceAll("11111111-1111-4111-8111-111111111111", run.sessionId);

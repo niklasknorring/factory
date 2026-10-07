@@ -55,6 +55,13 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   cleaned up like a manual stop); `stallSeconds` (default 600) is how long
   the agent may be silent before the run page warns; `maxBudgetUsd` is passed
   to `--max-budget-usd`.
+- Per loop, for headless permissions: `permissionMode` (`--permission-mode`;
+  `bypassPermissions` is refused), `allowedTools` / `disallowedTools`
+  (`--allowedTools` / `--disallowedTools`, e.g. `"Bash(npm run *)"`), and
+  `settingSources` (`--setting-sources`). `["project", "local"]` keeps your
+  user-level hooks and plugins out of runs: in a test it dropped plugins from
+  9 to 3 and the start-up cost of a trivial run from $0.33 to $0.06.
+  Read-only commands (`git log`, `ls`…) are allowed by Claude Code anyway.
 - An issue runs when its status is pickable and every dependency is `done`.
   Order: `Independent.` issues first, then the lowest number.
 

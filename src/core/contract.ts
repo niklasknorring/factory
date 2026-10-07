@@ -11,7 +11,17 @@ export type LoopSpec = {
   maxBudgetUsd?: number;
   /** Agent silence after which the UI flags the run as possibly stalled. Default 600. */
   stallSeconds: number;
+  /** Passed to `--permission-mode`. bypassPermissions is refused: the factory never turns checks off. */
+  permissionMode?: string;
+  /** Passed to `--allowedTools` / `--disallowedTools`, e.g. "Bash(npm run *)". */
+  allowedTools?: string[];
+  disallowedTools?: string[];
+  /** Passed to `--setting-sources`; ["project", "local"] keeps the owner's user-level hooks and plugins out. */
+  settingSources?: string[];
 };
+
+const PERMISSION_MODES = ["acceptEdits", "auto", "default", "dontAsk", "manual", "plan"];
+const SETTING_SOURCES = ["user", "project", "local"];
 
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
@@ -150,12 +160,26 @@ export function parseContract(text: string): ContractResult {
       }
       const stall = l.stallSeconds ?? 600;
       if (typeof stall !== "number" || !(stall > 0)) errors.push(`${at}.stallSeconds must be a positive number`);
+      const mode = l.permissionMode;
+      if (mode !== undefined && (typeof mode !== "string" || !PERMISSION_MODES.includes(mode))) {
+        errors.push(`${at}.permissionMode must be one of ${PERMISSION_MODES.join(", ")} (bypassPermissions is not allowed)`);
+      }
+      const allowed = strList(l.allowedTools, `${at}.allowedTools`, false);
+      const disallowed = strList(l.disallowedTools, `${at}.disallowedTools`, false);
+      const sources = strList(l.settingSources, `${at}.settingSources`, false);
+      for (const src of sources) {
+        if (!SETTING_SOURCES.includes(src)) errors.push(`${at}.settingSources: "${src}" is not one of ${SETTING_SOURCES.join(", ")}`);
+      }
       loops[name] = {
         command,
         gate: str(l.gate, `${at}.gate`),
         timeoutSeconds: t as number,
         stallSeconds: stall as number,
         ...(typeof budget === "number" ? { maxBudgetUsd: budget } : {}),
+        ...(typeof mode === "string" ? { permissionMode: mode } : {}),
+        ...(l.allowedTools !== undefined ? { allowedTools: allowed } : {}),
+        ...(l.disallowedTools !== undefined ? { disallowedTools: disallowed } : {}),
+        ...(l.settingSources !== undefined ? { settingSources: sources } : {}),
       };
     }
   }
@@ -185,4 +209,16 @@ export function loadContract(targetPath: string): ContractState {
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** The `claude` flags a loop adds to every run (agent and correction). */
+export function agentFlags(loop: LoopSpec): string[] {
+  const f: string[] = [];
+  if (loop.maxBudgetUsd !== undefined) f.push("--max-budget-usd", String(loop.maxBudgetUsd));
+  if (loop.permissionMode) f.push("--permission-mode", loop.permissionMode);
+  // One argument per tool: names like "Bash(npm run *)" contain spaces.
+  if (loop.allowedTools?.length) f.push("--allowedTools", ...loop.allowedTools);
+  if (loop.disallowedTools?.length) f.push("--disallowedTools", ...loop.disallowedTools);
+  if (loop.settingSources?.length) f.push("--setting-sources", loop.settingSources.join(","));
+  return f;
 }

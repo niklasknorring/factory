@@ -75,3 +75,31 @@ test("loadContract distinguishes missing, invalid and valid", () => {
   writeFileSync(join(dir, CONTRACT_FILE), FIXTURE);
   assert.equal(loadContract(dir).state, "valid");
 });
+
+test("loop agent options become claude flags; bypassPermissions is refused", async () => {
+  const { agentFlags } = await import("../src/core/contract.ts");
+  const c = base();
+  Object.assign(c.loops.issue, {
+    maxBudgetUsd: 5,
+    permissionMode: "acceptEdits",
+    allowedTools: ["Bash(npm run *)", "Bash(git commit *)"],
+    disallowedTools: ["Bash(git push *)"],
+    settingSources: ["project", "local"],
+  });
+  const r = parseContract(JSON.stringify(c));
+  assert.ok(r.ok, r.ok ? "" : r.errors.join("; "));
+  assert.deepEqual(agentFlags(r.contract.loops.issue!), [
+    "--max-budget-usd", "5",
+    "--permission-mode", "acceptEdits",
+    "--allowedTools", "Bash(npm run *)", "Bash(git commit *)",
+    "--disallowedTools", "Bash(git push *)",
+    "--setting-sources", "project,local",
+  ]);
+
+  const bad = base();
+  Object.assign(bad.loops.issue, { permissionMode: "bypassPermissions", settingSources: ["everything"] });
+  const e = errorsOf(bad);
+  assert.ok(e.some((m) => /permissionMode must be one of .* \(bypassPermissions is not allowed\)/.test(m)));
+  assert.ok(e.some((m) => /settingSources: "everything"/.test(m)));
+  assert.deepEqual(agentFlags(parseContract(FIXTURE).ok ? (parseContract(FIXTURE) as any).contract.loops.issue : null), []);
+});
