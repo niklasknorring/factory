@@ -1,6 +1,6 @@
 # One correction, then escalate
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Depends on 08. Stories 29–31, 35.
 
@@ -28,3 +28,25 @@ Depends on 08. Stories 29–31, 35.
 - Integration test with a fake agent and temp repo: escalation leaves a clean
   tree and exactly one new backlog commit.
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- `src/core/runflow.ts`: `nextStep` (table-tested) and `correctionPrompt`.
+- Runner: failed verify → `correct` phase resumes the same session
+  (`--resume <session id>`) with the failed checks; verify again; second
+  failure → `escalate` phase. A correction that crashes is still verified
+  (and escalates). Cost and turns add up over agent + correction.
+- Factory escalation: stash leftovers as `factory/<run-id>`, set the
+  contract's first escalated status, append a dated comment listing the
+  failed checks (and the stash), commit only the issue file with the
+  backlog prefix. Run status `escalated` (UI: "Escalated, waiting on you").
+- `src/core/issue-writer.ts` (`setStatus`, `appendComment`, `commentsOf`):
+  byte-preserving, header-only, re-reads the written line with the contract's
+  pattern and refuses if it doesn't read back. New optional contract field
+  `status.format` ({ plain, dated }, defaults match riddarhuset2); the contract
+  loader rejects a format the pattern can't read. Issue 11 can reuse the writer.
+- Browser-checked on the sandbox with the acting fake: lie → correction →
+  done; lie twice → escalated, issue set to needs-info with the comment,
+  one backlog commit, stash named, tree clean.

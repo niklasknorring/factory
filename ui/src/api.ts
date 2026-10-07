@@ -2,7 +2,7 @@ import type { IssueDetail, RunEvents, RunView, TargetView } from "../../src/serv
 import type { BacklogPlan } from "../../src/core/backlog.ts";
 
 export type { IssueDetail, RunEvents, RunView, TargetView, BacklogPlan };
-export type { Run, StoredEvent } from "../../src/driver/trace.ts";
+export type { Phase, Run, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
 export type { AgentEvent } from "../../src/driver/stream.ts";
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
 import type { PlannedIssue } from "../../src/core/backlog.ts";

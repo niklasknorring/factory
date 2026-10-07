@@ -1,6 +1,6 @@
 # Verify the result in code
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Depends on 05. PRD module 6 and "Result envelope", stories 22, 25–28.
 
@@ -29,3 +29,25 @@ gates). Each gate returns `{ name, passed, detail }`, stored in a
   `envelope_matches_diff` with both lists in `detail`.
 - Gate output visible in the run view (screenshot).
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- `src/core/envelope.ts`: parses the last ```factory-result block of the final
+  message; missing block, bad JSON and each missing field explained.
+- `src/driver/gates.ts` (SSSF-derived), each `{ name, passed, detail }`:
+  - always `envelope_present` (also fails if it names another issue);
+  - outcome done: `commit_exists` (and the named commit is among the new
+    ones), `status_is` done, `tree_clean`, `envelope_matches_diff` (both
+    directions listed), `gate_passes` (runs the contract's gate in its own
+    process group with the loop's timeout; output tail kept);
+  - outcome escalated: `status_is` escalated, `question_written` (Comments
+    grew since `headAtStart`), `tree_clean`.
+- `gate_results` table; verify is its own phase; run view returns `gates`.
+- UI: "Checks" per attempt with plain names, first line of detail, full
+  output expandable.
+- Tests (`test/verify.test.ts`) drive an acting fake agent
+  (`test/fixtures/fake-agent.mjs`) on temp git repos: truthful work, a lying
+  claim, no block, claim without work, failing gate command, agent escalation
+  complete and sloppy.

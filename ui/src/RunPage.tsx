@@ -5,6 +5,8 @@ import {
   load,
   type AgentEvent,
   type BacklogPlan,
+  type Phase,
+  type StoredGate,
   type RunEvents,
   type RunView,
   type StoredEvent,
@@ -73,8 +75,14 @@ export function RunPage({
   const { run, phases } = view;
   const issue = plan?.issues.find((i) => i.path === run.issue);
   const ended = run.endedAt ? Date.parse(run.endedAt) : now;
-  const tone = run.status === "running" ? "running" : run.status === "done" ? "ready" : "stop";
-  const statusText = { running: "Running", done: "Finished", failed: "Failed", aborted: "Stopped" }[run.status];
+  const tone = run.status === "running" ? "running" : run.status === "done" ? "ready" : run.status === "escalated" ? "human" : "stop";
+  const statusText = {
+    running: "Running",
+    done: "Done, every check passed",
+    failed: "Failed",
+    aborted: "Stopped",
+    escalated: "Escalated, waiting on you",
+  }[run.status];
 
   return (
     <article className="run" aria-labelledby="run-title">
@@ -172,18 +180,72 @@ export function RunPage({
         </ol>
       </section>
 
+      {view.gates.length > 0 && <Checks gates={view.gates} />}
+
       <section aria-labelledby="events-title">
         <h4 id="events-title" className="section-title">
           What the agent did <span className="lane-count">{plural(events.filter((e) => e.event.kind === "tool_use").length, "tool call")}</span>
         </h4>
-        <Timeline events={events} />
+        <Timeline events={events} phases={phases} />
         {run.status === "running" && <p className="empty">Waiting for the agent…</p>}
       </section>
     </article>
   );
 }
 
-function Timeline({ events }: { events: StoredEvent[] }) {
+const GATE_NAMES: Record<string, string> = {
+  envelope_present: "Result block",
+  commit_exists: "New commit",
+  status_is: "Issue status",
+  tree_clean: "Clean working tree",
+  envelope_matches_diff: "Claimed files match the diff",
+  gate_passes: "Gate command",
+  question_written: "Question written",
+};
+
+/** What the factory checked, per attempt. The agent's report is only a claim; these decide. */
+function Checks({ gates }: { gates: StoredGate[] }) {
+  const attempts = [...new Set(gates.map((g) => g.attempt))];
+  return (
+    <section aria-labelledby="checks-title">
+      <h4 id="checks-title" className="section-title">
+        Checks
+      </h4>
+      {attempts.map((a) => (
+        <div key={a} className="checks">
+          {attempts.length > 1 && <h5 className="checks-attempt">{a === 0 ? "First check" : "After correction"}</h5>}
+          <ul>
+            {gates
+              .filter((g) => g.attempt === a)
+              .map((g) => {
+                const [first, ...rest] = g.detail.split("\n");
+                return (
+                  <li key={g.id} className={g.passed ? "check" : "check check-failed"}>
+                    <Lamp tone={g.passed ? "ready" : "stop"} />
+                    <span className="check-name" title={g.name}>
+                      {GATE_NAMES[g.name] ?? g.name}
+                    </span>
+                    <span className="check-detail">
+                      {first}
+                      {rest.some((l) => l.trim()) && (
+                        <details>
+                          <summary>Output</summary>
+                          <pre>{rest.join("\n").trim()}</pre>
+                        </details>
+                      )}
+                    </span>
+                  </li>
+                );
+              })}
+          </ul>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+function Timeline({ events, phases }: { events: StoredEvent[]; phases: Phase[] }) {
+  const phaseName = new Map(phases.map((p) => [p.id, p.name]));
   const results = new Map<string, Extract<AgentEvent, { kind: "tool_result" }>>();
   for (const e of events) if (e.event.kind === "tool_result") results.set(e.event.toolUseId, e.event);
 
@@ -201,9 +263,33 @@ function Timeline({ events }: { events: StoredEvent[] }) {
     }
   }
 
+  let lastPhase: number | null = null;
   return (
     <ol className="timeline">
-      {events.map(({ id, event: e }) => {
+      {events.map(({ id, phaseId, event: e }) => {
+        // Mark where a correction starts: same session, new instructions.
+        const startsCorrection = phaseId !== lastPhase && phaseName.get(phaseId ?? -1) === "correct";
+        lastPhase = phaseId;
+        const row = renderEvent(id, e, results, hookRepeats);
+        return startsCorrection ? (
+          <li key={`c${id}`} className="tl-phase">
+            Correction: the agent was sent the failed checks and asked to fix them.
+            <ol className="timeline">{row}</ol>
+          </li>
+        ) : (
+          row
+        );
+      })}
+    </ol>
+  );
+}
+
+function renderEvent(
+  id: number,
+  e: AgentEvent,
+  results: Map<string, Extract<AgentEvent, { kind: "tool_result" }>>,
+  hookRepeats: Map<number, number>,
+) {
         switch (e.kind) {
           case "init":
             return (
@@ -249,9 +335,6 @@ function Timeline({ events }: { events: StoredEvent[] }) {
           default:
             return null;
         }
-      })}
-    </ol>
-  );
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;

@@ -7,7 +7,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { planBacklog, readBacklog } from "../src/core/backlog.ts";
 import { loadContract } from "../src/core/contract.ts";
 import { localExecutor } from "../src/driver/executor.ts";
-import { Runner, type StartResult } from "../src/driver/runner.ts";
+import { Runner, type RunnerDeps, type StartResult } from "../src/driver/runner.ts";
 import { TraceStore } from "../src/driver/trace.ts";
 import { EventBus, type FactoryEvent } from "../src/server/events.ts";
 import { FIX, gitOut, gitTarget, pidAlive } from "./helpers.ts";
@@ -16,7 +16,7 @@ const TRANSCRIPT = join(FIX, "streams/read-title.jsonl");
 const FAKE = join(FIX, "fake-claude.mjs");
 const ISSUE = ".scratch/beta/issues/01-first.md";
 
-function setup(env: Record<string, string> = {}, command = [process.execPath, FAKE]) {
+function setup(env: Record<string, string> = {}, command = [process.execPath, FAKE], verify?: RunnerDeps["verify"]) {
   for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM"]) delete process.env[k];
   Object.assign(process.env, { FAKE_TRANSCRIPT: TRANSCRIPT, FAKE_DELAY_MS: "0", FAKE_EXIT: "0" }, env);
   const path = gitTarget();
@@ -31,7 +31,7 @@ function setup(env: Record<string, string> = {}, command = [process.execPath, FA
   const bus = new EventBus();
   const seen: FactoryEvent[] = [];
   bus.subscribe((e) => seen.push(e));
-  const runner = new Runner({ trace, executor: localExecutor(command), bus, stopGraceMs: 300 });
+  const runner = new Runner({ trace, executor: localExecutor(command), bus, stopGraceMs: 300, ...(verify ? { verify } : {}) });
   const start = (p?: string) => runner.start({ target, contract: s.contract, issue: issue(p) });
   return { path, trace, seen, runner, start };
 }
@@ -41,9 +41,15 @@ function started(r: StartResult) {
   return r;
 }
 
+// This test is about streaming and storage; verification has its own tests (verify.test.ts).
+const alwaysPasses: RunnerDeps["verify"] = async () => ({
+  results: [{ name: "stub", passed: true, detail: "" }],
+  envelope: { issue: ISSUE, outcome: "done", commit: null, filesChanged: [], checks: [], question: null },
+});
+
 test("a run passes preflight, stores every event, and keeps the raw stream verbatim", async () => {
   const argsFile = join(mkdtempSync(join(tmpdir(), "factory-args-")), "args.json");
-  const { path, trace, seen, runner, start } = setup({ FAKE_ARGS_FILE: argsFile });
+  const { path, trace, seen, runner, start } = setup({ FAKE_ARGS_FILE: argsFile }, [process.execPath, FAKE], alwaysPasses);
   const { run, finished } = started(await start());
   assert.equal(run.status, "running");
   assert.equal(run.headAtStart, gitOut(path, "rev-parse", "HEAD"));
@@ -67,7 +73,7 @@ test("a run passes preflight, stores every event, and keeps the raw stream verba
   assert.equal(readFileSync(trace.rawPath(run.id), "utf8"), expectedRaw);
 
   const phases = trace.phases(run.id);
-  assert.deepEqual(phases.map((p) => [p.name, p.status]), [["preflight", "done"], ["agent", "done"]]);
+  assert.deepEqual(phases.map((p) => [p.name, p.status]), [["preflight", "done"], ["agent", "done"], ["verify", "done"]]);
   const events = trace.events(run.id);
   assert.deepEqual(events.map((e) => e.event.kind), ["hook", "hook", "other", "init", "tool_use", "tool_result", "text", "result"]);
   assert.ok(events.every((e) => e.phaseId === phases[1]!.id));
@@ -130,7 +136,7 @@ test("preflight refuses a folder that is not a git repository", async () => {
 });
 
 test("two simultaneous starts on one target: exactly one runs", async () => {
-  const { start } = setup({ FAKE_DELAY_MS: "20" });
+  const { start } = setup({ FAKE_DELAY_MS: "20" }, [process.execPath, FAKE], alwaysPasses);
   const [a, b] = await Promise.all([start(), start(".scratch/alpha/issues/01-annotation-anchor.md")]);
   assert.equal([a, b].filter((r) => r.ok).length, 1);
   const refused = [a, b].find((r) => !r.ok)!;

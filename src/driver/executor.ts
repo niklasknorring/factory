@@ -6,6 +6,8 @@ export type StartOptions = {
   cwd: string;
   prompt: string;
   sessionId: string;
+  /** Continue `sessionId` (a correction) instead of starting it. */
+  resume?: boolean;
   maxBudgetUsd?: number;
 };
 
@@ -34,9 +36,9 @@ const STDERR_CAP = 20_000;
  */
 export function localExecutor(command: string[] = ["claude"]): Executor {
   return {
-    start({ cwd, prompt, sessionId, maxBudgetUsd }) {
+    start({ cwd, prompt, sessionId, resume, maxBudgetUsd }) {
       const [bin, ...pre] = command;
-      const args = [...pre, "-p", prompt, "--output-format", "stream-json", "--verbose", "--session-id", sessionId];
+      const args = [...pre, "-p", prompt, "--output-format", "stream-json", "--verbose", resume ? "--resume" : "--session-id", sessionId];
       if (maxBudgetUsd !== undefined) args.push("--max-budget-usd", String(maxBudgetUsd));
 
       // detached: the agent gets its own process group, so stop() can end its children too.

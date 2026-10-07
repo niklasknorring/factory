@@ -7,17 +7,23 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../src/server/app.ts";
 import { EventBus } from "../src/server/events.ts";
 import { localExecutor } from "../src/driver/executor.ts";
-import { Runner } from "../src/driver/runner.ts";
+import { Runner, type RunnerDeps } from "../src/driver/runner.ts";
 import { TraceStore } from "../src/driver/trace.ts";
 import { FIX, gitOut, gitTarget } from "./helpers.ts";
 
-function makeApp(env: Record<string, string> = {}) {
+// For tests about the API's plumbing; verification is tested in verify.test.ts.
+const alwaysPasses: RunnerDeps["verify"] = async () => ({
+  results: [{ name: "stub", passed: true, detail: "" }],
+  envelope: { issue: ".scratch/beta/issues/01-first.md", outcome: "done", commit: null, filesChanged: [], checks: [], question: null },
+});
+
+function makeApp(env: Record<string, string> = {}, verify: RunnerDeps["verify"] = alwaysPasses) {
   delete process.env.FAKE_HANG;
   Object.assign(process.env, { FAKE_TRANSCRIPT: join(FIX, "streams/read-title.jsonl"), FAKE_EXIT: "0", FAKE_DELAY_MS: "0" }, env);
   const path = gitTarget();
   const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-api-")));
   const bus = new EventBus();
-  const runner = new Runner({ trace, bus, stopGraceMs: 300, executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]) });
+  const runner = new Runner({ trace, bus, verify, stopGraceMs: 300, executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]) });
   const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [{ name: "fixture", path }] }, { bus, runner, trace });
   return { app, trace, path };
 }
@@ -44,7 +50,8 @@ test("starting a run returns it; the run and its events can be read back by curs
 
   const view = await waitForStatus(app, run.id);
   assert.equal(view.run.status, "done");
-  assert.deepEqual(view.phases.map((p: any) => p.name), ["preflight", "agent"]);
+  assert.deepEqual(view.phases.map((p: any) => p.name), ["preflight", "agent", "verify"]);
+  assert.deepEqual(view.gates.map((g: any) => [g.name, g.passed]), [["stub", true]]);
 
   const all = ((await (await app.request(`/api/runs/${run.id}/events`)).json()) as any).events;
   assert.equal(all.length, 8);
@@ -56,13 +63,16 @@ test("refuses issues that can't run, unknown issues, and a second run on the sam
   const { app } = makeApp({ FAKE_DELAY_MS: "30" });
   assert.equal((await start(app, ".scratch/alpha/issues/04-rename-entry.md")).status, 409, "blocked issue");
   assert.equal((await start(app, ".scratch/nope.md")).status, 404);
-  assert.equal((await start(app, ".scratch/beta/issues/01-first.md")).status, 201);
+  const first = await start(app, ".scratch/beta/issues/01-first.md");
+  assert.equal(first.status, 201);
   const second = await start(app, ".scratch/alpha/issues/01-annotation-anchor.md");
   assert.equal(second.status, 409);
   assert.match(((await second.json()) as any).errors[0], /already active/);
 
   const targets = (await (await app.request("/api/targets")).json()) as any[];
   assert.equal(targets[0].activeRun.issue, ".scratch/beta/issues/01-first.md");
+  // Let the run finish before the next test changes the fake's environment.
+  await waitForStatus(app, ((await first.json()) as any).run.id);
 });
 
 test("a dirty tree is refused with the file list, and the refusal is in the history", async () => {

@@ -4,7 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { EventBus } from "./events.ts";
 import type { Runner } from "../driver/runner.ts";
-import type { Phase, Run, StoredEvent, TraceStore } from "../driver/trace.ts";
+import type { Phase, Run, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
 import type { FactoryConfig } from "./config.ts";
 import { loadContract } from "../core/contract.ts";
@@ -22,7 +22,7 @@ export type TargetView = {
   activeRun?: { id: string; issue: string };
 };
 
-export type RunView = { run: Run; phases: Phase[] };
+export type RunView = { run: Run; phases: Phase[]; gates: StoredGate[] };
 export type RunEvents = { events: StoredEvent[] };
 
 export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore };
@@ -95,7 +95,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace }: AppDeps
   app.get("/api/runs/:id", (c) => {
     const run = trace?.getRun(c.req.param("id"));
     if (!run) return c.json({ errors: [`no run ${c.req.param("id")}`] }, 404);
-    return c.json({ run, phases: trace!.phases(run.id) } satisfies RunView);
+    return c.json({ run, phases: trace!.phases(run.id), gates: trace!.gateResults(run.id) } satisfies RunView);
   });
 
   app.get("/api/runs/:id/events", (c) => {

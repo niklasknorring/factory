@@ -18,6 +18,8 @@ export type TargetContract = {
     /** Statuses that mean "the owner's turn". */
     human: string[];
     neverPick: string[];
+    /** How the factory writes a status line; must read back with `pattern`. */
+    format: { plain: string; dated: string };
   };
   /** Group 1 = the dependency list text; every number in it is a dependency. */
   dependsOn: RegExp;
@@ -87,7 +89,23 @@ export function parseContract(text: string): ContractResult {
     escalated: strList(s.escalated, "status.escalated"),
     human: strList(s.human, "status.human", false),
     neverPick: strList(s.neverPick, "status.neverPick"),
+    format: { plain: "Status: {status}", dated: "Status: {status} ({date})" },
   };
+  if (s.format !== undefined) {
+    const f = isObject(s.format) ? s.format : (errors.push("status.format must be an object"), {} as Record<string, unknown>);
+    if (f.plain !== undefined) status.format.plain = str(f.plain, "status.format.plain");
+    if (f.dated !== undefined) status.format.dated = str(f.dated, "status.format.dated");
+  }
+  // The factory writes status lines; refuse a format the pattern can't read back.
+  for (const [k, fmt] of Object.entries(status.format)) {
+    if (!fmt.includes("{status}")) errors.push(`status.format.${k} must contain {status}`);
+    else if (status.pattern.source !== "$^") {
+      const sample = fmt.replaceAll("{status}", "ready-for-agent").replaceAll("{date}", "2026-01-31");
+      if (status.pattern.exec(sample)?.[1] !== "ready-for-agent") {
+        errors.push(`status.format.${k} "${fmt}" does not read back with status.pattern`);
+      }
+    }
+  }
   for (const p of status.pickable) {
     if (status.neverPick.includes(p)) errors.push(`status "${p}" is both pickable and in neverPick`);
     if (status.escalated.includes(p)) errors.push(`status "${p}" is both pickable and escalated`);

@@ -1,19 +1,28 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdtempSync, realpathSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const FIX = join(import.meta.dirname, "fixtures");
 
-/** A fresh git repo (branch main, one commit) holding a copy of the fixture target. */
-export function gitTarget(): string {
+/**
+ * A fresh git repo (branch main, one commit, a local identity) holding a copy of the fixture target.
+ * `gate` replaces the contract's gate command (the real one is riddarhuset2's npm script).
+ */
+export function gitTarget({ gate = "true" }: { gate?: string } = {}): string {
   // realpath: on macOS the temp dir is reached through the /var -> /private/var symlink.
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "factory-target-")));
   cpSync(join(FIX, "target"), dir, { recursive: true });
+  const contractFile = join(dir, "factory.config.json");
+  const c = JSON.parse(readFileSync(contractFile, "utf8"));
+  c.loops.issue.gate = gate;
+  writeFileSync(contractFile, JSON.stringify(c, null, 2));
   const g = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
   g("init", "-q", "-b", "main");
+  g("config", "user.name", "test");
+  g("config", "user.email", "test@example.invalid");
   g("add", "-A");
-  g("-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "init");
+  g("commit", "-qm", "init");
   return dir;
 }
 

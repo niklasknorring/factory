@@ -3,8 +3,8 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent } from "./stream.ts";
 
-export type RunStatus = "running" | "done" | "failed" | "aborted";
-export type PhaseName = "preflight" | "agent";
+export type RunStatus = "running" | "done" | "failed" | "aborted" | "escalated";
+export type PhaseName = "preflight" | "agent" | "verify" | "correct" | "escalate";
 export type PhaseStatus = "running" | "done" | "failed" | "aborted";
 
 export type Run = {
@@ -31,6 +31,8 @@ export type Run = {
 export type Phase = { id: number; runId: string; name: PhaseName; status: PhaseStatus; startedAt: string; endedAt: string | null };
 
 export type StoredEvent = { id: number; runId: string; phaseId: number | null; at: string; event: AgentEvent };
+
+export type StoredGate = { id: number; runId: string; phaseId: number; attempt: number; name: string; passed: boolean; detail: string };
 
 /**
  * Run history (SSSF-derived): SQLite is the index, one raw JSONL file per run is the permanent record.
@@ -60,6 +62,10 @@ export class TraceStore {
       CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id), phase_id INTEGER,
         at TEXT NOT NULL, event TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS gate_results (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, run_id TEXT NOT NULL REFERENCES runs(id), phase_id INTEGER NOT NULL,
+        attempt INTEGER NOT NULL, name TEXT NOT NULL, passed INTEGER NOT NULL, detail TEXT NOT NULL
       );
       CREATE INDEX IF NOT EXISTS events_run ON events(run_id, id);
       CREATE INDEX IF NOT EXISTS runs_target ON runs(target, started_at);
@@ -116,6 +122,24 @@ export class TraceStore {
   addEvent(runId: string, phaseId: number | null, event: AgentEvent): number {
     const r = this.db.prepare(`INSERT INTO events (run_id, phase_id, at, event) VALUES (?, ?, ?, ?)`).run(runId, phaseId, this.ts(), JSON.stringify(event));
     return Number(r.lastInsertRowid);
+  }
+
+  addGateResult(runId: string, phaseId: number, attempt: number, g: { name: string; passed: boolean; detail: string }) {
+    this.db
+      .prepare(`INSERT INTO gate_results (run_id, phase_id, attempt, name, passed, detail) VALUES (?, ?, ?, ?, ?, ?)`)
+      .run(runId, phaseId, attempt, g.name, g.passed ? 1 : 0, g.detail);
+  }
+
+  gateResults(runId: string): StoredGate[] {
+    return (this.db.prepare(`SELECT * FROM gate_results WHERE run_id = ? ORDER BY id`).all(runId) as Record<string, any>[]).map((g) => ({
+      id: g.id,
+      runId: g.run_id,
+      phaseId: g.phase_id,
+      attempt: g.attempt,
+      name: g.name,
+      passed: g.passed === 1,
+      detail: g.detail,
+    }));
   }
 
   /** The exact bytes the agent printed, one file per run. */
