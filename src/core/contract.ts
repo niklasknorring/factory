@@ -222,3 +222,9 @@ export function agentFlags(loop: LoopSpec): string[] {
   if (loop.settingSources?.length) f.push("--setting-sources", loop.settingSources.join(","));
   return f;
 }
+
+/** Every status the contract names, in the order a person triaging would reach for them. */
+export function knownStatuses(c: TargetContract): string[] {
+  const s = c.status;
+  return [...new Set([...s.pickable, ...s.human, ...s.escalated, ...s.neverPick, s.done])];
+}

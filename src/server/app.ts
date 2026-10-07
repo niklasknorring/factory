@@ -10,7 +10,7 @@ import { allowTool } from "../driver/allow.ts";
 import { editIssue } from "../driver/issue-edit.ts";
 import { lastComment } from "../core/issue-writer.ts";
 import type { FactoryConfig } from "./config.ts";
-import { loadContract } from "../core/contract.ts";
+import { knownStatuses, loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
 import type { Target } from "./config.ts";
 
@@ -39,7 +39,12 @@ export type LoopTools = { allowedTools: string[]; disallowedTools: string[] };
 
 export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore; today?: () => string };
 
-export type IssueDetail = { issue: PlannedIssue; markdown: string };
+export type IssueDetail = {
+  issue: PlannedIssue;
+  markdown: string;
+  /** The statuses the contract knows, for triage. */
+  statuses: string[];
+};
 
 function isoToday(): string {
   const d = new Date();
@@ -171,6 +176,37 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, today = i
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
   });
 
+  // Triage: set an issue's status and/or add a note, committed as one backlog commit.
+  app.post("/api/targets/:name/triage", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; status?: unknown; note?: unknown } | null;
+    const status = typeof body?.status === "string" && body.status ? body.status : undefined;
+    const note = typeof body?.note === "string" && body.note.trim() ? body.note.trim() : undefined;
+    if (typeof body?.issue !== "string" || (!status && !note)) {
+      return c.json({ errors: ['send {"issue": "<path>", "status": "<status>", "note": "<text>"} with a status, a note or both'] }, 400);
+    }
+    const b = backlogOf(c.req.param("name"));
+    if (!b.ok) return c.json({ errors: b.errors }, b.status);
+    const issue = b.plan.issues.find((i) => i.path === body.issue);
+    if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
+    if (runner?.isActive(b.target.name)) return c.json({ errors: ["a run is active on this target; change issues when it is over"] }, 409);
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return c.json({ errors: ["the contract is invalid"] }, 409);
+    if (status && !knownStatuses(contract.contract).includes(status)) {
+      return c.json({ errors: [`"${status}" is not a status the contract knows`] }, 400);
+    }
+    const changes = status && status !== issue.status ? status : undefined;
+    if (!changes && !note) return c.json({ errors: [`${issue.path} is already ${status}`] }, 409);
+    const r = await editIssue(
+      b.target.path,
+      contract.contract,
+      issue.path,
+      { ...(changes ? { status: changes } : {}), ...(note ? { comment: `Triage note:\n\n${note}` } : {}) },
+      today(),
+      changes ? `set ${issue.path} to ${changes}` : `note on ${issue.path}`,
+    );
+    return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
+  });
+
   app.post("/api/runs/:id/stop", (c) => {
     if (!runner) return c.json({ errors: ["this server was started without a runner"] }, 503);
     if (!runner.stop(c.req.param("id"))) return c.json({ errors: ["that run is not running"] }, 409);
@@ -206,7 +242,9 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, today = i
     const issue = b.plan.issues.find((i) => i.path === path);
     if (!issue) return c.json({ errors: [`"${path}" is not an issue in ${b.target.name}'s backlog`] }, 404);
     const markdown = readFileSync(join(b.target.path, issue.path), "utf8");
-    return c.json({ issue, markdown } satisfies IssueDetail);
+    const contract = loadContract(b.target.path);
+    const statuses = contract.state === "valid" ? knownStatuses(contract.contract) : [];
+    return c.json({ issue, markdown, statuses } satisfies IssueDetail);
   });
 
   // One stream for all live updates. A ping every 15 s keeps proxies from closing it.

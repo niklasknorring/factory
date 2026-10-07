@@ -1168,3 +1168,29 @@ kbd {
     width: 100%;
   }
 }
+
+.triage-form {
+  max-width: 40rem;
+  margin-top: 0;
+}
+
+.triage-row {
+  display: flex;
+  gap: var(--space);
+  align-items: center;
+  margin-bottom: var(--space);
+}
+
+.triage-form .triage-row label,
+.triage-form > label {
+  font-weight: 600;
+}
+
+.triage-form select {
+  padding: 4px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}

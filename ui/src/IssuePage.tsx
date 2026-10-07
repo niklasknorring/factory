@@ -6,6 +6,7 @@ import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 import { RunButton } from "./RunButton.tsx";
 import { RunHistory } from "./RunHistory.tsx";
+import { TriageForm } from "./TriageForm.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 export function IssuePage({
@@ -52,7 +53,7 @@ export function IssuePage({
   if (detail.state === "loading") return <>{backLink}<p className="empty">Opening the issue…</p></>;
   if (detail.state === "error") return <>{backLink}<Problem title="This issue can't be opened" errors={detail.errors} /></>;
 
-  const { issue, markdown } = detail.data;
+  const { issue, markdown, statuses } = detail.data;
   const deps = issue.dependsOn.length ? `Depends on ${fmtList(issue.dependsOn)}` : issue.independent ? "Independent" : "No dependencies listed";
 
   return (
@@ -89,6 +90,12 @@ export function IssuePage({
           </div>
         </dl>
       </header>
+      <section aria-labelledby="issue-triage-title">
+        <h4 id="issue-triage-title" className="section-title">
+          Triage
+        </h4>
+        <TriageForm target={target} issue={issue.path} status={issue.status} statuses={statuses} canEdit={canRun} />
+      </section>
       <section aria-labelledby="issue-runs-title">
         <h4 id="issue-runs-title" className="section-title">
           Runs of this issue
