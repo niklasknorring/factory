@@ -657,15 +657,96 @@ button {
   background: var(--panel);
 }
 
-.denials ul {
-  margin: 0 0 4px;
+/* Beats `.issue-facts dd { display: flex }`: list, then hint, stacked. */
+.issue-facts dd.denials-cell {
+  display: block;
+}
+
+.denials > ul {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  margin: 0 0 var(--space);
   padding: 0;
   list-style: none;
 }
 
-/* Beats `.issue-facts dd { display: flex }`: list, then hint, stacked. */
-.issue-facts dd.denials {
-  display: block;
+.denial {
+  display: grid;
+  gap: 4px;
+}
+
+.denial-parts {
+  display: grid;
+  gap: var(--space);
+  margin: 0;
+  padding: 0 0 0 calc(var(--space) * 2);
+  list-style: none;
+  border-left: 2px solid var(--rule);
+}
+
+.denial-part {
+  display: grid;
+  gap: 4px;
+}
+
+.part-text {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+  overflow-wrap: anywhere;
+}
+
+.denial-call code {
+  overflow-wrap: anywhere;
+  font-size: var(--step--1);
+}
+
+.denial-allow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  align-items: center;
+}
+
+.denial-allow input {
+  min-width: 16rem;
+  padding: 3px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--step--1);
+}
+
+.denial-allow button {
+  padding: 3px calc(var(--space) * 1.5);
+  border: 1px solid var(--ink);
+  border-radius: 3px;
+  background: var(--ink);
+  color: var(--panel);
+  font-size: var(--step--1);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.denial-allow button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.allowed {
+  color: var(--lamp-ready);
+  font-weight: 600;
+  font-size: var(--step--1);
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 .commits ul {

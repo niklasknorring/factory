@@ -6,6 +6,7 @@ import type { EventBus } from "./events.ts";
 import type { LiveState, Runner } from "../driver/runner.ts";
 import type { Phase, Run, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
+import { allowTool } from "../driver/allow.ts";
 import type { FactoryConfig } from "./config.ts";
 import { loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
@@ -24,6 +25,8 @@ export type TargetView = {
 
 export type RunView = { run: Run; phases: Phase[]; gates: StoredGate[]; live: LiveState | null };
 export type RunEvents = { events: StoredEvent[] };
+
+export type LoopTools = { allowedTools: string[]; disallowedTools: string[] };
 
 export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore };
 
@@ -84,6 +87,30 @@ export function createApp(config: FactoryConfig, { bus, runner, trace }: AppDeps
     const started = await runner.start({ target: b.target, contract: contract.contract, issue });
     if (!started.ok) return c.json({ errors: started.reasons, dirty: started.dirty, run: started.run }, 409);
     return c.json({ run: started.run }, 201);
+  });
+
+  // What a loop may do without asking, for the run page's Allow buttons.
+  app.get("/api/targets/:name/loops/:loop/tools", (c) => {
+    const target = config.targets.find((t) => t.name === c.req.param("name"));
+    if (!target) return c.json({ errors: [`no target named "${c.req.param("name")}"`] }, 404);
+    const s = loadContract(target.path);
+    if (s.state !== "valid") return c.json({ errors: ["the contract is missing or invalid"] }, 409);
+    const loop = s.contract.loops[c.req.param("loop")];
+    if (!loop) return c.json({ errors: [`no loop named "${c.req.param("loop")}"`] }, 404);
+    return c.json({ allowedTools: loop.allowedTools ?? [], disallowedTools: loop.disallowedTools ?? [] } satisfies LoopTools);
+  });
+
+  app.post("/api/targets/:name/allow", async (c) => {
+    const target = config.targets.find((t) => t.name === c.req.param("name"));
+    if (!target) return c.json({ errors: [`no target named "${c.req.param("name")}"`] }, 404);
+    const body = (await c.req.json().catch(() => null)) as { pattern?: unknown; loop?: unknown } | null;
+    if (typeof body?.pattern !== "string" || typeof body?.loop !== "string") {
+      return c.json({ errors: ['send {"pattern": "Bash(npm run *)", "loop": "issue"}'] }, 400);
+    }
+    // A run owns the working tree while it runs; don't commit under it.
+    if (runner?.isActive(target.name)) return c.json({ errors: ["a run is active on this target; allow it when the run is over"] }, 409);
+    const r = await allowTool(target.path, body.loop, body.pattern.trim());
+    return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
   });
 
   app.post("/api/runs/:id/stop", (c) => {

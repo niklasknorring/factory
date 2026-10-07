@@ -14,6 +14,7 @@ import {
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 import { StopButton } from "./StopButton.tsx";
+import { Denials } from "./Denials.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 /** One run, live while it runs and as history after: same view, same cursor reads. */
@@ -129,17 +130,8 @@ export function RunPage({
           {denials.length > 0 && (
             <div>
               <dt>Denied</dt>
-              <dd className="denials">
-                <ul>
-                  {denials.map((d, i) => (
-                    <li key={i}>
-                      <strong>{d.tool}</strong> {d.summary}
-                    </li>
-                  ))}
-                </ul>
-                <span className="hint">
-                  Headless runs can't ask for approval. Allow these in the target's .claude/settings.json if the loop needs them.
-                </span>
+              <dd className="denials-cell">
+                <Denials target={run.target} loop={run.loop} denials={denials} running={run.status === "running"} />
               </dd>
             </div>
           )}

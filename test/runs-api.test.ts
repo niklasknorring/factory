@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -117,4 +117,48 @@ test("runs left open by a previous process are closed as interrupted", () => {
   assert.equal(r.status, "failed");
   assert.match(r.error!, /interrupted/);
   assert.equal(trace.phases("r1")[0]!.status, "failed");
+});
+
+test("allow: adds the pattern, commits only the contract, and is idempotent", async () => {
+  const { app, path } = makeApp();
+  const allow = (pattern: string, loop = "issue") =>
+    app.request("/api/targets/fixture/allow", { method: "POST", headers: json, body: JSON.stringify({ pattern, loop }) });
+
+  const before = gitOut(path, "rev-parse", "HEAD");
+  const r = await allow("Bash(npx eslint *)");
+  assert.equal(r.status, 200);
+  const body = (await r.json()) as any;
+  assert.equal(body.changed, true);
+  assert.equal(gitOut(path, "rev-parse", "HEAD~1"), before);
+  assert.deepEqual(gitOut(path, "show", "--name-only", "--format=%s", "HEAD").split("\n").filter(Boolean), [
+    "chore(factory): allow Bash(npx eslint *) in issue runs",
+    "factory.config.json",
+  ]);
+  assert.equal(gitOut(path, "status", "--porcelain"), "");
+  const tools = (await (await app.request("/api/targets/fixture/loops/issue/tools")).json()) as any;
+  assert.deepEqual(tools.allowedTools, ["Bash(npx eslint *)"]);
+
+  const again = (await (await allow("Bash(npx eslint *)")).json()) as any;
+  assert.equal(again.changed, false);
+  assert.equal(gitOut(path, "rev-list", "--count", "HEAD"), "2", "no second commit");
+});
+
+test("allow: refuses while the owner has uncommitted contract edits, and junk patterns", async () => {
+  const { app, path } = makeApp();
+  const allow = (pattern: string) =>
+    app.request("/api/targets/fixture/allow", { method: "POST", headers: json, body: JSON.stringify({ pattern, loop: "issue" }) });
+  assert.equal((await allow("rm -rf /")).status, 409);
+  writeFileSync(join(path, "factory.config.json"), readFileSync(join(path, "factory.config.json"), "utf8") + "\n");
+  const r = await allow("Bash(npx eslint *)");
+  assert.equal(r.status, 409);
+  assert.match(((await r.json()) as any).errors[0], /uncommitted changes/);
+});
+
+test("allow: refused while a run is active on the target", async () => {
+  const { app } = makeApp({ FAKE_DELAY_MS: "40" });
+  const run = ((await (await start(app, ".scratch/beta/issues/01-first.md")).json()) as any).run;
+  const r = await app.request("/api/targets/fixture/allow", { method: "POST", headers: json, body: JSON.stringify({ pattern: "Bash(ls *)", loop: "issue" }) });
+  assert.equal(r.status, 409);
+  assert.match(((await r.json()) as any).errors[0], /a run is active/);
+  await waitForStatus(app, run.id);
 });
