@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { load, post, type ChatMessageView, type ChatView, type Load } from "./api.ts";
+import {
+  load,
+  post,
+  type ChatMessageView,
+  type ChatView,
+  type Load,
+} from "./api.ts";
 import { foldDiff, type DiffLine } from "../../src/core/line-diff.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
@@ -10,10 +16,24 @@ import { Problem } from "./Problem.tsx";
  * The triage chat: talk an issue through with an agent that reads the target's code and docs.
  * It changes nothing itself; its proposals reach the backlog only through Apply.
  */
-export function Chat({ target, issue, signal, canApply }: { target: string; issue: string; signal: number; canApply: boolean }) {
+export function Chat({
+  target,
+  issue,
+  signal,
+  canApply,
+}: {
+  target: string;
+  issue: string;
+  signal: number;
+  canApply: boolean;
+}) {
   const [view, setView] = useState<Load<ChatView>>({ state: "loading" });
+  // Bumped by our own actions, so the page doesn't depend on the live stream alone.
+  const [tick, setTick] = useState(0);
   const [draft, setDraft] = useState("");
-  const [sending, setSending] = useState<{ busy?: boolean; error?: string }>({});
+  const [sending, setSending] = useState<{ busy?: boolean; error?: string }>(
+    {},
+  );
   const log = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const base = `/api/targets/${encodeURIComponent(target)}/chat`;
@@ -26,14 +46,18 @@ export function Chat({ target, issue, signal, canApply }: { target: string; issu
 
   useEffect(() => {
     let live = true;
-    load<ChatView>(`${base}?issue=${encodeURIComponent(issue)}`).then((v) =>
-      // A failed background refresh keeps the transcript on screen.
-      live && setView((old) => (v.state === "error" && old.state === "ready" ? old : v)),
+    load<ChatView>(`${base}?issue=${encodeURIComponent(issue)}`).then(
+      (v) =>
+        // A failed background refresh keeps the transcript on screen.
+        live &&
+        setView((old) =>
+          v.state === "error" && old.state === "ready" ? old : v,
+        ),
     );
     return () => {
       live = false;
     };
-  }, [base, issue, signal]);
+  }, [base, issue, signal, tick]);
 
   // Follow the conversation, unless the owner has scrolled up to read.
   useEffect(() => {
@@ -42,6 +66,14 @@ export function Chat({ target, issue, signal, canApply }: { target: string; issu
   }, [view]);
 
   const answering = view.state === "ready" && view.data.live !== null;
+  const refresh = () => setTick((n) => n + 1);
+
+  // While the agent answers, check every few seconds too, in case the live stream is down.
+  useEffect(() => {
+    if (!answering) return;
+    const t = setInterval(() => setTick((n) => n + 1), 3000);
+    return () => clearInterval(t);
+  }, [answering]);
 
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -52,7 +84,11 @@ export function Chat({ target, issue, signal, canApply }: { target: string; issu
     if (r.state === "ready") {
       setDraft("");
       setSending({});
-    } else setSending({ error: r.state === "error" ? r.errors[0] : "Sending failed." });
+      setTick((n) => n + 1);
+    } else
+      setSending({
+        error: r.state === "error" ? r.errors[0] : "Sending failed.",
+      });
   };
 
   return (
@@ -65,23 +101,49 @@ export function Chat({ target, issue, signal, canApply }: { target: string; issu
         ref={log}
         onScroll={(e) => {
           const el = e.currentTarget;
-          atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+          atBottom.current =
+            el.scrollHeight - el.scrollTop - el.clientHeight < 40;
         }}
         aria-live="polite"
       >
         {view.state === "loading" && <p className="empty">Opening the chat…</p>}
-        {view.state === "error" && <Problem title="The chat can't be opened" errors={view.errors} />}
-        {view.state === "ready" && view.data.messages.length === 0 && !answering && (
-          <p className="chat-empty">
-            Ask about this issue, or say what you've decided. The agent reads the code and the docs. It changes nothing until you
-            apply one of its proposals.
-          </p>
+        {view.state === "error" && (
+          <Problem title="The chat can't be opened" errors={view.errors} />
         )}
         {view.state === "ready" &&
-          view.data.messages.map((m) => <Message key={m.id} m={m} target={target} issue={issue} canApply={canApply && !answering} />)}
-        {view.state === "ready" && view.data.live && <Answering target={target} issue={issue} live={view.data.live} />}
+          view.data.messages.length === 0 &&
+          !answering && (
+            <p className="chat-empty">
+              Ask about this issue, or say what you've decided. The agent reads
+              the code and the docs. It changes nothing until you apply one of
+              its proposals.
+            </p>
+          )}
+        {view.state === "ready" &&
+          view.data.messages.map((m) => (
+            <Message
+              key={m.id}
+              m={m}
+              target={target}
+              issue={issue}
+              canApply={canApply && !answering}
+              onChange={refresh}
+            />
+          ))}
+        {view.state === "ready" && view.data.live && (
+          <Answering
+            target={target}
+            issue={issue}
+            live={view.data.live}
+            onChange={refresh}
+          />
+        )}
       </div>
-      <form className="chat-compose" onSubmit={send} aria-label="Message the agent">
+      <form
+        className="chat-compose"
+        onSubmit={send}
+        aria-label="Message the agent"
+      >
         <label htmlFor="chat-draft" className="visually-hidden">
           Message to the agent
         </label>
@@ -96,10 +158,15 @@ export function Chat({ target, issue, signal, canApply }: { target: string; issu
           }}
         />
         <span className="answer-actions">
-          <button type="submit" disabled={!draft.trim() || answering || sending.busy}>
+          <button
+            type="submit"
+            disabled={!draft.trim() || answering || sending.busy}
+          >
             {sending.busy ? "Sending…" : "Send"}
           </button>
-          <span className="hint">{answering ? "The agent is answering." : "⌘ Enter sends."}</span>
+          <span className="hint">
+            {answering ? "The agent is answering." : "⌘ Enter sends."}
+          </span>
           {sending.error && (
             <span className="run-error" role="alert">
               {sending.error}
@@ -111,13 +178,30 @@ export function Chat({ target, issue, signal, canApply }: { target: string; issu
   );
 }
 
-function Message({ m, target, issue, canApply }: { m: ChatMessageView; target: string; issue: string; canApply: boolean }) {
-  const time = new Date(m.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+type MessageProps = {
+  m: ChatMessageView;
+  target: string;
+  issue: string;
+  canApply: boolean;
+  onChange: () => void;
+};
+
+function Message({ m, target, issue, canApply, onChange }: MessageProps) {
+  const time = new Date(m.at).toLocaleTimeString([], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
   return (
-    <article className={`chat-msg chat-${m.role}`} aria-label={m.role === "owner" ? `You, ${time}` : `Agent, ${time}`}>
+    <article
+      className={`chat-msg chat-${m.role}`}
+      aria-label={m.role === "owner" ? `You, ${time}` : `Agent, ${time}`}
+    >
       <p className="chat-who">
-        {m.role === "owner" ? "You" : "Agent"} <span className="chat-when">{time}</span>
-        {m.costUsd !== null && <span className="chat-when">${m.costUsd.toFixed(2)}</span>}
+        {m.role === "owner" ? "You" : "Agent"}{" "}
+        <span className="chat-when">{time}</span>
+        {m.costUsd !== null && (
+          <span className="chat-when">${m.costUsd.toFixed(2)}</span>
+        )}
       </p>
       {m.role === "owner" ? (
         <p className="chat-owner-text">{m.text}</p>
@@ -130,19 +214,31 @@ function Message({ m, target, issue, canApply }: { m: ChatMessageView; target: s
       )}
       {m.error && <p className="run-error">{m.error}</p>}
       {m.warning && <p className="run-error">{m.warning}</p>}
-      {m.proposal && <ProposalBox m={m} target={target} issue={issue} canApply={canApply} />}
+      {m.proposal && (
+        <ProposalBox
+          m={m}
+          target={target}
+          issue={issue}
+          canApply={canApply}
+          onChange={onChange}
+        />
+      )}
     </article>
   );
 }
 
-function ProposalBox({ m, target, issue, canApply }: { m: ChatMessageView; target: string; issue: string; canApply: boolean }) {
+function ProposalBox({ m, target, issue, canApply, onChange }: MessageProps) {
   const [state, setState] = useState<{ busy?: boolean; error?: string }>({});
   const p = m.proposal!;
 
   const apply = async () => {
     setState({ busy: true });
-    const r = await post(`/api/targets/${encodeURIComponent(target)}/chat/apply`, { issue, message: m.id });
+    const r = await post(
+      `/api/targets/${encodeURIComponent(target)}/chat/apply`,
+      { issue, message: m.id },
+    );
     setState(r.state === "error" ? { error: r.errors[0] } : {});
+    onChange();
   };
 
   return (
@@ -160,7 +256,8 @@ function ProposalBox({ m, target, issue, canApply }: { m: ChatMessageView; targe
       </p>
       {p.state === "blocked" && (
         <p className="hint">
-          {p.reason.charAt(0).toUpperCase() + p.reason.slice(1)}. Reply in the chat and the agent can propose again.
+          {p.reason.charAt(0).toUpperCase() + p.reason.slice(1)}. Reply in the
+          chat and the agent can propose again.
         </p>
       )}
       {p.state === "ready" && (
@@ -173,10 +270,20 @@ function ProposalBox({ m, target, issue, canApply }: { m: ChatMessageView; targe
             </details>
           ))}
           <span className="answer-actions">
-            <button type="button" onClick={apply} disabled={!canApply || state.busy}>
-              {state.busy ? "Applying…" : p.newFiles.length ? `Apply and create ${p.newFiles.length === 1 ? "the issue" : `${p.newFiles.length} issues`}` : "Apply"}
+            <button
+              type="button"
+              onClick={apply}
+              disabled={!canApply || state.busy}
+            >
+              {state.busy
+                ? "Applying…"
+                : p.newFiles.length
+                  ? `Apply and create ${p.newFiles.length === 1 ? "the issue" : `${p.newFiles.length} issues`}`
+                  : "Apply"}
             </button>
-            {!canApply && <span className="hint">Wait until nothing is running.</span>}
+            {!canApply && (
+              <span className="hint">Wait until nothing is running.</span>
+            )}
             {state.error && (
               <span className="run-error" role="alert">
                 {state.error}
@@ -200,7 +307,16 @@ function Diff({ lines, label }: { lines: DiffLine[]; label: string }) {
         ) : (
           h.lines.map((l, j) => (
             <div key={`${k}-${j}`} className={`diff-line diff-${l.op}`}>
-              <span className="diff-mark" aria-label={l.op === "add" ? "added" : l.op === "del" ? "removed" : undefined}>
+              <span
+                className="diff-mark"
+                aria-label={
+                  l.op === "add"
+                    ? "added"
+                    : l.op === "del"
+                      ? "removed"
+                      : undefined
+                }
+              >
                 {l.op === "add" ? "+" : l.op === "del" ? "−" : " "}
               </span>
               <span className="diff-text">{l.text || " "}</span>
@@ -212,13 +328,27 @@ function Diff({ lines, label }: { lines: DiffLine[]; label: string }) {
   );
 }
 
-function Answering({ target, issue, live }: { target: string; issue: string; live: NonNullable<ChatView["live"]> }) {
+function Answering({
+  target,
+  issue,
+  live,
+  onChange,
+}: {
+  target: string;
+  issue: string;
+  live: NonNullable<ChatView["live"]>;
+  onChange: () => void;
+}) {
   const [stopping, setStopping] = useState(false);
   const last = live.activity.at(-1);
   return (
-    <article className="chat-msg chat-agent chat-live" aria-label="Agent, answering">
+    <article
+      className="chat-msg chat-agent chat-live"
+      aria-label="Agent, answering"
+    >
       <p className="chat-who">
-        <Lamp tone="running" /> Agent is {last ? `working: ${last}` : "reading the issue"}
+        <Lamp tone="running" /> Agent is{" "}
+        {last ? `working: ${last}` : "reading the issue"}
       </p>
       {live.text && (
         <div className="prose chat-prose">
@@ -231,7 +361,10 @@ function Answering({ target, issue, live }: { target: string; issue: string; liv
         disabled={stopping}
         onClick={async () => {
           setStopping(true);
-          await post(`/api/targets/${encodeURIComponent(target)}/chat/stop`, { issue });
+          await post(`/api/targets/${encodeURIComponent(target)}/chat/stop`, {
+            issue,
+          });
+          onChange();
         }}
       >
         {stopping ? "Stopping…" : "Stop answering"}
