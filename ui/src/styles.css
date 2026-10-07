@@ -1194,3 +1194,234 @@ kbd {
   color: var(--ink);
   font: inherit;
 }
+
+/* Issue page: the issue on the left, the chat beside it on wide screens; below the header on narrow ones. */
+.issue.issue-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "head" "chat" "body";
+  gap: calc(var(--space) * 3);
+  max-width: 46rem;
+}
+
+.issue-head { grid-area: head; }
+.issue-chat { grid-area: chat; }
+.issue-body { grid-area: body; }
+
+@media (min-width: 78rem) {
+  .issue.issue-page {
+    grid-template-columns: minmax(0, 46rem) minmax(22rem, 30rem);
+    grid-template-areas: "head chat" "body chat";
+    grid-template-rows: auto 1fr;
+    column-gap: calc(var(--space) * 5);
+    max-width: 82rem;
+  }
+  .issue-chat {
+    position: sticky;
+    top: calc(var(--space) * 3);
+    align-self: start;
+  }
+  /* Fits below the tabs before scrolling, and in the viewport once it sticks. */
+  .issue-chat .chat {
+    height: calc(100vh - 7rem);
+  }
+}
+
+.chat {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: calc(var(--space) * 2);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--panel);
+}
+
+.chat .section-title {
+  margin-top: 0;
+}
+
+.chat-log {
+  flex: 1;
+  min-height: 8rem;
+  max-height: 60vh;
+  overflow-y: auto;
+  margin: 0 calc(var(--space) * -1);
+  padding: 0 var(--space);
+}
+
+@media (min-width: 78rem) {
+  .chat-log {
+    max-height: none;
+  }
+}
+
+.chat-empty {
+  margin: 0;
+  color: var(--ink-soft);
+}
+
+.chat-msg {
+  padding: var(--space) 0 calc(var(--space) * 1.5);
+}
+
+.chat-msg + .chat-msg {
+  border-top: 1px solid var(--rule);
+}
+
+.chat-owner {
+  padding-left: calc(var(--space) * 1.5);
+  border-left: 2px solid var(--ink);
+}
+
+.chat-owner + .chat-msg,
+.chat-msg + .chat-owner {
+  border-top-color: transparent;
+}
+
+.chat-who {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+  margin: 0 0 4px;
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+.chat-when {
+  color: var(--ink-soft);
+  font-weight: 400;
+}
+
+.chat-owner-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.chat-prose > :first-child { margin-top: 0; }
+.chat-prose > :last-child { margin-bottom: 0; }
+.chat-prose h1,
+.chat-prose h2,
+.chat-prose h3 {
+  margin: calc(var(--space) * 2) 0 4px;
+  font-size: var(--step-0);
+}
+
+.chat-live .chat-who {
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.quiet-button {
+  margin-top: var(--space);
+  padding: 2px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--step--1);
+  cursor: pointer;
+}
+
+.proposal {
+  display: grid;
+  gap: var(--space);
+  margin-top: var(--space);
+  padding: var(--space) calc(var(--space) * 1.5) calc(var(--space) * 1.5);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+}
+
+.proposal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+  margin: 0;
+  font-weight: 600;
+}
+
+.proposal .hint {
+  margin: 0;
+}
+
+/* Diffs show the issue's markdown source, so they are set as source text. */
+.diff,
+.proposal-new pre {
+  overflow-x: auto;
+  margin: 0;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: var(--step--1);
+  line-height: 1.5;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 1.25em 1fr;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.diff-mark {
+  color: var(--ink-soft);
+  user-select: none;
+}
+
+.diff-add {
+  background: color-mix(in srgb, var(--focus) 16%, transparent);
+}
+
+.diff-add .diff-mark {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.diff-del {
+  color: var(--ink-soft);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+
+.diff-del .diff-text {
+  text-decoration: line-through;
+}
+
+.diff-fold {
+  padding: 2px 0 2px 1.25em;
+  color: var(--ink-soft);
+  font-family: var(--font);
+}
+
+.proposal-new summary {
+  cursor: pointer;
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+.proposal-new pre {
+  margin-top: 4px;
+  padding: var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  white-space: pre-wrap;
+}
+
+.chat-compose {
+  display: grid;
+  gap: 4px;
+  margin-top: var(--space);
+  padding-top: var(--space);
+  border-top: 1px solid var(--rule);
+}
+
+.chat-compose textarea {
+  padding: var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  resize: vertical;
+}

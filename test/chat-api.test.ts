@@ -1,0 +1,153 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../src/server/app.ts";
+import { EventBus } from "../src/server/events.ts";
+import { ChatService } from "../src/driver/chat.ts";
+import { ChatStore } from "../src/driver/chat-store.ts";
+import { localExecutor } from "../src/driver/executor.ts";
+import { TraceStore } from "../src/driver/trace.ts";
+import { FIX, gitOut, gitTarget } from "./helpers.ts";
+
+const ISSUE = ".scratch/alpha/issues/06-review-copy.md";
+const SID = "11111111-1111-4111-8111-111111111111";
+const json = { "content-type": "application/json" };
+
+/** A one-turn stream whose final reply is `reply`. */
+function transcript(dir: string, reply: string): string {
+  const file = join(dir, `t-${Math.random().toString(36).slice(2)}.jsonl`);
+  const lines = [
+    { type: "system", subtype: "init", session_id: SID, model: "fake", permissionMode: "default" },
+    { type: "assistant", message: { content: [{ type: "tool_use", id: "t1", name: "Read", input: { file_path: ISSUE } }] }, session_id: SID },
+    { type: "assistant", message: { content: [{ type: "text", text: reply }] }, session_id: SID },
+    { type: "result", subtype: "success", is_error: false, session_id: SID, total_cost_usd: 0.05, num_turns: 2, result: reply },
+  ];
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return file;
+}
+
+const proposal = (o: object) => `We agree.\n\n\`\`\`factory-triage\n${JSON.stringify(o)}\n\`\`\``;
+
+function makeApp(dataDir = mkdtempSync(join(tmpdir(), "factory-chat-")), path = gitTarget()) {
+  const trace = new TraceStore(dataDir);
+  const store = new ChatStore(trace.db);
+  const bus = new EventBus();
+  const argsFile = join(dataDir, "args.json");
+  process.env.FAKE_ARGS_FILE = argsFile;
+  const service = new ChatService({
+    store,
+    bus,
+    executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]),
+    today: () => "2026-10-07",
+  });
+  const app = createApp(
+    { host: "127.0.0.1", port: 4700, dataDir, targets: [{ name: "fixture", path }] },
+    { bus, trace, chat: { service, store }, today: () => "2026-10-07" },
+  );
+  const say = (text: string) => app.request("/api/targets/fixture/chat", { method: "POST", headers: json, body: JSON.stringify({ issue: ISSUE, text }) });
+  const view = async () => (await (await app.request(`/api/targets/fixture/chat?issue=${encodeURIComponent(ISSUE)}`)).json()) as any;
+  const apply = (message: number) =>
+    app.request("/api/targets/fixture/chat/apply", { method: "POST", headers: json, body: JSON.stringify({ issue: ISSUE, message }) });
+  const settled = async () => {
+    for (let i = 0; i < 200 && service.isActive("fixture", ISSUE); i++) await new Promise((r) => setTimeout(r, 25));
+  };
+  const args = () => JSON.parse(readFileSync(argsFile, "utf8")).argv as string[];
+  return { app, path, dataDir, say, view, apply, settled, args, service };
+}
+
+test("two messages share one session; the transcript survives a restart", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "Which screens?");
+  assert.equal((await c.say("Is the copy done?")).status, 202);
+  assert.equal((await c.say("Again")).status, 409, "one turn at a time");
+  await c.settled();
+  const first = c.args();
+  const sid = first[first.indexOf("--session-id") + 1]!;
+  assert.match(first[first.indexOf("-p") + 1]!, /triage chat[\s\S]*06-review-copy\.md[\s\S]*The owner says:\n\nIs the copy done\?$/);
+  assert.ok(first.includes("--disallowedTools") && first.includes("Write"));
+
+  assert.equal((await c.say("Only the review screens.")).status, 202);
+  await c.settled();
+  const second = c.args();
+  assert.equal(second[second.indexOf("--resume") + 1], sid);
+  assert.equal(second[second.indexOf("-p") + 1], "Only the review screens.");
+
+  const again = makeApp(c.dataDir, c.path);
+  const v = await again.view();
+  assert.deepEqual(
+    v.messages.map((m: any) => [m.role, m.text]),
+    [
+      ["owner", "Is the copy done?"],
+      ["agent", "Which screens?"],
+      ["owner", "Only the review screens."],
+      ["agent", "Which screens?"],
+    ],
+  );
+  assert.equal(v.messages[1].costUsd, 0.05);
+  assert.equal(v.live, null);
+});
+
+test("a proposal previews as a diff, applies as one commit with new issues, then reads as applied", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(
+    c.dataDir,
+    proposal({
+      note: "Review screens only; export split out.",
+      status: "ready-for-agent",
+      newIssues: [{ slug: "export-copy", title: "Export the copy", status: "needs-triage", body: "## What\n\nCSV of all strings.\n" }],
+    }),
+  );
+  await c.say("Split export out and send it to the agent.");
+  await c.settled();
+  const reply = (await c.view()).messages[1];
+  assert.equal(reply.prose, "We agree.");
+  assert.equal(reply.proposal.state, "ready");
+  assert.ok(reply.proposal.diff.some((l: any) => l.op === "add" && l.text === "Status: ready-for-agent"));
+  assert.deepEqual(reply.proposal.newFiles.map((f: any) => f.path), [".scratch/alpha/issues/07-export-copy.md"]);
+
+  const r = await c.apply(reply.id);
+  assert.equal(r.status, 200, JSON.stringify(await r.clone().json()));
+  assert.deepEqual(gitOut(c.path, "show", "--name-only", "--format=%s", "HEAD").split("\n").filter(Boolean), [
+    `chore(backlog): triage chat on ${ISSUE}`,
+    ISSUE,
+    ".scratch/alpha/issues/07-export-copy.md",
+  ]);
+  assert.equal(gitOut(c.path, "status", "--porcelain"), "");
+  assert.match(readFileSync(join(c.path, ISSUE), "utf8"), /^Status: ready-for-agent$/m);
+  const after = (await c.view()).messages[1];
+  assert.equal(after.proposal.state, "applied");
+  assert.equal((await c.apply(reply.id)).status, 409, "applying twice is refused");
+});
+
+test("stale, invalid and uncommitted: Apply refuses and writes nothing", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, proposal({ note: "Done here.", status: "done" }));
+  await c.say("Close it.");
+  await c.settled();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, proposal({ note: "x", status: "shipped" }));
+  await c.say("Typo?");
+  await c.settled();
+  const [, good, , bad] = (await c.view()).messages;
+  assert.equal(bad.proposal.state, "blocked");
+  assert.match(bad.proposal.reason, /status must be one of/);
+  assert.equal((await c.apply(bad.id)).status, 409);
+
+  writeFileSync(join(c.path, ISSUE), readFileSync(join(c.path, ISSUE), "utf8") + "my draft\n");
+  assert.match(((await (await c.apply(good.id)).json()) as any).errors[0], /changed after this proposal/);
+  assert.equal(gitOut(c.path, "rev-list", "--count", "HEAD"), "1");
+  assert.ok(readFileSync(join(c.path, ISSUE), "utf8").endsWith("my draft\n"));
+});
+
+test("the next turn after the issue changed tells the agent to re-read it", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "Ok.");
+  await c.say("Hi");
+  await c.settled();
+  writeFileSync(join(c.path, ISSUE), readFileSync(join(c.path, ISSUE), "utf8") + "\nmore\n");
+  await c.say("I edited it.");
+  await c.settled();
+  const a = c.args();
+  assert.match(a[a.indexOf("-p") + 1]!, /^\[\.scratch\/alpha\/issues\/06-review-copy\.md changed since your last reply/);
+});

@@ -1,6 +1,6 @@
 # Triage chat on the issue page
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Depends on 11. Asked for by the owner (2026-10-07): issues that need triage
 stall the factory, and the issue page offers no way to talk them through.
@@ -56,3 +56,33 @@ gate and the verify checks are never bypassed.
 - Checked in the browser on a sandbox issue: ask, get a proposal, Apply,
   board updates.
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- Core (pure): `src/core/triage-proposal.ts` (`parseProposal`, `planProposal`,
+  `withoutProposal`) and `src/core/line-diff.ts` (`lineDiff`, `foldDiff`;
+  import-free, the UI folds the diff).
+- Driver: `src/driver/chat-store.ts` (`chat_sessions`, `chat_messages` in the
+  trace DB), `src/driver/chat.ts` (`ChatService`: one turn at a time per
+  issue, session saved on the first `init` event so a turn that never started
+  isn't resumed, issue hash per reply for staleness, re-read hint when the
+  issue changed between turns, dirty-file warning, 15 min turn timeout;
+  `apply` commits issue + new files, undoes on a failed commit).
+- API: `GET/POST /api/targets/:name/chat`, `POST …/chat/stop`,
+  `POST …/chat/apply`; SSE `chat-changed`. Apply refused while a run is active
+  on the target or the agent is answering.
+- UI: `ui/src/Chat.tsx`, beside the issue on wide screens (sticky), under the
+  triage form on narrow ones.
+- Decisions inside the issue: the agent's `body` covers only the text above
+  Comments, and its status line is replaced by the current one (a status
+  change only comes from `status`); a proposal is stale once the issue file
+  differs from when the turn started; flags are fixed (read-only, project
+  settings, `--strict-mcp-config`), not part of the contract.
+- Real check on the sandbox: the first proposal copied `needs-triage` from the
+  prompt's example, which that contract lacks; the factory refused it. Prompt
+  examples now use the target's own statuses. Asked again in the same session
+  after a server restart (resume worked, $0.30), the fixed proposal applied as
+  one commit with the new issue 02. Turns cost $0.27–0.30.
+- Tests: `test/triage-proposal.test.ts`, `test/chat-api.test.ts`.

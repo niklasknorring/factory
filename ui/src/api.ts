@@ -1,7 +1,7 @@
-import type { InboxItem, IssueDetail, RunEvents, RunView, TargetView } from "../../src/server/app.ts";
+import type { ChatMessageView, ChatView, InboxItem, IssueDetail, RunEvents, RunView, TargetView } from "../../src/server/app.ts";
 import type { BacklogPlan } from "../../src/core/backlog.ts";
 
-export type { InboxItem, IssueDetail, RunEvents, RunView, TargetView, BacklogPlan };
+export type { ChatMessageView, ChatView, InboxItem, IssueDetail, RunEvents, RunView, TargetView, BacklogPlan };
 export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
 import type { Run } from "../../src/driver/trace.ts";
 import type { Tone } from "../../src/core/backlog.ts";

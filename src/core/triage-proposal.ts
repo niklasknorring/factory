@@ -1,0 +1,146 @@
+import type { TargetContract } from "./contract.ts";
+import { appendComment, setStatus } from "./issue-writer.ts";
+
+/**
+ * The triage chat's proposal (agent proposes, code disposes): a reply may end with
+ *
+ *   ```factory-triage
+ *   { "note": "...", "status": "ready-for-agent", "body": "...", "newIssues": [...] }
+ *   ```
+ *
+ * Nothing in it is applied until the owner clicks Apply, and then only through `planProposal`,
+ * which keeps the status line and the Comments section in the factory's hands.
+ */
+export type NewIssue = { slug: string; title: string; status: string; body: string };
+
+export type Proposal = {
+  /** What was decided, in a sentence or two. Becomes a dated comment on the issue. */
+  note: string;
+  status?: string;
+  /** The issue's full new text above its Comments section. */
+  body?: string;
+  newIssues: NewIssue[];
+};
+
+export type ProposalResult = { ok: true; proposal: Proposal } | { ok: false; errors: string[] };
+
+const BLOCK = /```factory-triage[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
+
+/** The reply's text without its proposal blocks, for showing as prose. */
+export function withoutProposal(text: string): string {
+  return text.replace(BLOCK, "").trim();
+}
+
+/** null when the reply has no proposal block. */
+export function parseProposal(text: string, statuses: string[]): ProposalResult | null {
+  const blocks = [...text.matchAll(BLOCK)];
+  if (blocks.length === 0) return null;
+  let raw: any;
+  try {
+    raw = JSON.parse(blocks.at(-1)![1]!);
+  } catch (e) {
+    return { ok: false, errors: [`the proposal is not valid JSON: ${(e as Error).message}`] };
+  }
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, errors: ["the proposal must be a JSON object"] };
+
+  const errors: string[] = [];
+  const known = (s: unknown, where: string) => {
+    if (typeof s !== "string" || !statuses.includes(s)) errors.push(`${where} must be one of ${statuses.join(", ")}`);
+  };
+  if (typeof raw.note !== "string" || !raw.note.trim()) errors.push("note must say what was decided");
+  if (raw.status !== undefined) known(raw.status, "status");
+  if (raw.body !== undefined && (typeof raw.body !== "string" || !raw.body.trim())) errors.push("body must be the issue's new text");
+  const newIssues: NewIssue[] = [];
+  if (raw.newIssues !== undefined && !Array.isArray(raw.newIssues)) errors.push("newIssues must be a list");
+  for (const [k, n] of (Array.isArray(raw.newIssues) ? raw.newIssues : []).entries()) {
+    const where = `newIssues[${k}]`;
+    if (typeof n?.slug !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(n.slug)) errors.push(`${where}.slug must be kebab-case`);
+    if (typeof n?.title !== "string" || !n.title.trim() || n.title.includes("\n")) errors.push(`${where}.title must be one line`);
+    known(n?.status, `${where}.status`);
+    if (typeof n?.body !== "string") errors.push(`${where}.body must be markdown`);
+    if (!errors.length) newIssues.push({ slug: n.slug, title: n.title.trim(), status: n.status, body: n.body });
+  }
+  if (errors.length) return { ok: false, errors };
+  return {
+    ok: true,
+    proposal: {
+      note: raw.note.trim(),
+      ...(raw.status !== undefined ? { status: raw.status } : {}),
+      ...(raw.body !== undefined ? { body: raw.body } : {}),
+      newIssues,
+    },
+  };
+}
+
+export type Plan = { ok: true; issueText: string; newFiles: { path: string; text: string }[] } | { ok: false; errors: string[] };
+
+/**
+ * What applying `proposal` would write. Pure; the caller writes and commits.
+ * - A body replaces everything above Comments, but the current status line is kept (a status
+ *   change only comes from `status`), and Comments are kept byte for byte.
+ * - New issues go next to this one, numbered after the highest number in that folder.
+ * - The note, and the names of new issues, become one dated comment.
+ */
+export function planProposal(o: {
+  current: string;
+  issuePath: string;
+  contract: TargetContract;
+  proposal: Proposal;
+  today: string;
+  /** File names in the issue's folder. */
+  siblings: string[];
+}): Plan {
+  const { current, issuePath, contract, proposal, today } = o;
+  const errors: string[] = [];
+  let text = current;
+
+  if (proposal.body !== undefined) {
+    const { above, comments } = splitComments(current, contract);
+    let body = proposal.body.replace(/\s+$/, "");
+    if (splitComments(body, contract).comments) errors.push(`body must stop before "${contract.comments}"; comments are added by the factory`);
+    const now = statusLine(above, contract);
+    const proposed = statusLine(body, contract);
+    if (!proposed) errors.push("body must keep the issue's status line");
+    else if (now) body = body.slice(0, proposed.start) + now.line + body.slice(proposed.end);
+    text = comments ? `${body}\n\n${comments}` : `${body}\n`;
+  }
+  if (errors.length) return { ok: false, errors };
+
+  const dir = issuePath.includes("/") ? issuePath.slice(0, issuePath.lastIndexOf("/") + 1) : "";
+  let next = Math.max(0, ...o.siblings.map((f) => Number(/^(\d+)-/.exec(f)?.[1] ?? 0))) + 1;
+  const newFiles = proposal.newIssues.map((n) => {
+    const name = `${String(next++).padStart(2, "0")}-${n.slug}.md`;
+    const fmt = n.status === contract.status.done ? contract.status.format.dated : contract.status.format.plain;
+    const line = fmt.replaceAll("{status}", n.status).replaceAll("{date}", today);
+    return { path: `${dir}${name}`, text: `# ${n.title}\n\n${line}\n\n${n.body.trim()}\n`.replace(/\n{3,}$/, "\n") };
+  });
+  for (const f of newFiles) {
+    const header = f.text.slice(0, f.text.search(/^## /m) === -1 ? f.text.length : f.text.search(/^## /m));
+    if (!contract.status.pattern.exec(header)) errors.push(`${f.path} would have no status line the contract can read`);
+  }
+
+  try {
+    if (proposal.status) text = setStatus(text, contract, proposal.status, today);
+    const made = newFiles.length ? `\n\nNew issues: ${newFiles.map((f) => f.path.slice(dir.length)).join(", ")}.` : "";
+    text = appendComment(text, contract, `Triage chat: ${proposal.note}${made}`, today);
+  } catch (e) {
+    errors.push((e as Error).message);
+  }
+  return errors.length ? { ok: false, errors } : { ok: true, issueText: text, newFiles };
+}
+
+function splitComments(text: string, contract: TargetContract): { above: string; comments: string } {
+  const lines = text.split("\n");
+  const i = lines.findIndex((l) => l.trim() === contract.comments);
+  if (i === -1) return { above: text, comments: "" };
+  return { above: lines.slice(0, i).join("\n"), comments: lines.slice(i).join("\n") };
+}
+
+function statusLine(text: string, contract: TargetContract): { line: string; start: number; end: number } | null {
+  const h = text.search(/^## /m);
+  const header = text.slice(0, h === -1 ? text.length : h);
+  const m = new RegExp(contract.status.pattern.source, "md").exec(header);
+  if (!m?.indices) return null;
+  const [start, end] = m.indices[0]!;
+  return { line: m[0], start, end };
+}

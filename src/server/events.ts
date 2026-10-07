@@ -3,7 +3,9 @@ export type FactoryEvent =
   | { type: "backlog-changed"; target: string }
   | { type: "targets-changed" }
   /** A run gained events or changed status; readers fetch events after their cursor. */
-  | { type: "run-changed"; runId: string; target: string };
+  | { type: "run-changed"; runId: string; target: string }
+  /** A triage chat gained a message, streamed text, or finished a turn. */
+  | { type: "chat-changed"; target: string; issue: string };
 
 export class EventBus {
   #listeners = new Set<(e: FactoryEvent) => void>();

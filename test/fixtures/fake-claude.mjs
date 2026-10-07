@@ -13,7 +13,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 const { FAKE_TRANSCRIPT, FAKE_DELAY_MS = "0", FAKE_EXIT = "0", FAKE_ARGS_FILE, FAKE_HANG, FAKE_PID_FILE } = process.env;
 if (process.env.FAKE_IGNORE_TERM) process.on("SIGTERM", () => {});
 if (FAKE_ARGS_FILE) writeFileSync(FAKE_ARGS_FILE, JSON.stringify({ argv: process.argv.slice(2), cwd: process.cwd() }));
-const sid = process.argv[process.argv.indexOf("--session-id") + 1];
+const sidAt = process.argv.findIndex((a) => a === "--session-id" || a === "--resume");
+const sid = process.argv[sidAt + 1];
 let lines = readFileSync(FAKE_TRANSCRIPT, "utf8").trim().split("\n");
 if (FAKE_HANG) lines = lines.filter((l) => !l.includes('"type":"result"'));
 for (const line of lines) {

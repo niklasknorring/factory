@@ -16,6 +16,7 @@ export function TargetArea({
   go,
   version,
   runSignal,
+  chatSignal,
 }: {
   target: TargetView | null;
   place: Place;
@@ -24,6 +25,8 @@ export function TargetArea({
   version: number;
   /** Changes when any run changed. */
   runSignal: number;
+  /** Changes when the open issue's chat changed. */
+  chatSignal: number;
 }) {
   const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
   const ready = !!target?.reachable && target.contract?.state === "valid";
@@ -105,6 +108,7 @@ export function TargetArea({
           version={version}
           canRun={canRun}
           runSignal={runSignal}
+          chatSignal={chatSignal}
         />
       ) : place.view === "runs" ? (
         <RunHistory target={target.name} plan={plan.data} signal={runSignal} from={at("runs")} go={go} />

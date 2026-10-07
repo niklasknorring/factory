@@ -86,5 +86,24 @@ and so do your user-level ones.
 - `FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]'` swaps in a fake
   agent that replays `FAKE_TRANSCRIPT` (see the script's header).
 
+## Triage on the issue page
+
+- **Triage** sets an issue's status and/or adds a dated note, committed as one
+  backlog commit touching only that file.
+- **Talk it through** is a chat with an agent about the issue. Each message is
+  one `claude -p` turn in the target; the first starts a session, later ones
+  `--resume` it, so each issue keeps one conversation, across server restarts
+  too. Transcripts live in `dataDir/factory.sqlite`.
+- The chat agent can only read: `Edit`/`Write` are disallowed, other writes are
+  refused headless, MCP servers are off (`--strict-mcp-config`), and only the
+  target's project settings load. If files change anyway, the reply says which.
+- It may end a reply with a `factory-triage` block proposing a note, a status,
+  new issue text (above Comments) and new issues. The page shows it as a diff;
+  **Apply** writes it and commits the issue plus any new issue files in one
+  backlog commit. The factory keeps the status line and Comments in its own
+  hands, numbers new issues after the highest in the folder, and refuses a
+  proposal once the issue has changed since it was made.
+- Code is never changed in the chat; agreed work goes to the issue loop.
+
 Some designs (envelope + gates, SQLite trace, in-session correction) are
 derived from [Super Simple Software Factory](https://github.com/disler/super-simple-software-factory) (MIT).

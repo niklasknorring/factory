@@ -13,6 +13,7 @@ export function App() {
   const [version, setVersion] = useState(0);
   const [targetsVersion, setTargetsVersion] = useState(0);
   const [runSignal, setRunSignal] = useState(0);
+  const [chatSignal, setChatSignal] = useState(0);
 
   useEffect(() => {
     load<TargetView[]>("/api/targets").then((t) =>
@@ -24,6 +25,9 @@ export function App() {
   const live = useLive((e) => {
     if (e.type === "targets-changed" || e.type === "resync") setTargetsVersion((v) => v + 1);
     if (e.type === "resync" || (e.type === "backlog-changed" && e.target === place.target)) setVersion((v) => v + 1);
+    if (e.type === "resync" || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
+      setChatSignal((n) => n + 1);
+    }
     if (e.type === "resync" || e.type === "run-changed") {
       setRunSignal((n) => n + 1);
       setTargetsVersion((v) => v + 1);
@@ -42,7 +46,7 @@ export function App() {
   return (
     <div className="shell">
       <Rail targets={targets} live={live} selected={place.target} go={go} />
-      <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} />
+      <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} chatSignal={chatSignal} />
     </div>
   );
 }

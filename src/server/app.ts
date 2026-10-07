@@ -9,6 +9,10 @@ import { requestGuard } from "./guard.ts";
 import { allowTool } from "../driver/allow.ts";
 import { editIssue } from "../driver/issue-edit.ts";
 import { lastComment } from "../core/issue-writer.ts";
+import { lineDiff, type DiffLine } from "../core/line-diff.ts";
+import { withoutProposal } from "../core/triage-proposal.ts";
+import { previewOf, type ChatLive, type ChatService } from "../driver/chat.ts";
+import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
 import type { FactoryConfig } from "./config.ts";
 import { knownStatuses, loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
@@ -37,7 +41,22 @@ export type InboxItem = {
 
 export type LoopTools = { allowedTools: string[]; disallowedTools: string[] };
 
-export type AppDeps = { bus?: EventBus; runner?: Runner; trace?: TraceStore; today?: () => string };
+export type AppDeps = {
+  bus?: EventBus;
+  runner?: Runner;
+  trace?: TraceStore;
+  chat?: { service: ChatService; store: ChatStore };
+  today?: () => string;
+};
+
+/** A reply's proposal as the page shows it: what Apply would change now, or why it can't. */
+export type ProposalView =
+  | { state: "ready"; diff: DiffLine[]; newFiles: { path: string; text: string }[] }
+  | { state: "applied"; commit: string }
+  | { state: "blocked"; reason: string };
+
+export type ChatMessageView = ChatMessage & { prose: string; proposal: ProposalView | null };
+export type ChatView = { messages: ChatMessageView[]; live: ChatLive | null };
 
 export type IssueDetail = {
   issue: PlannedIssue;
@@ -52,7 +71,7 @@ function isoToday(): string {
 }
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, trace, today = isoToday }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, trace, chat, today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
@@ -204,6 +223,62 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, today = i
       today(),
       changes ? `set ${issue.path} to ${changes}` : `note on ${issue.path}`,
     );
+    return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
+  });
+
+  // Triage chat: one kept Claude session per issue. The agent reads; Apply writes.
+  const chatTarget = (name: string, issue: unknown) => {
+    if (!chat) return { ok: false as const, status: 503 as const, errors: ["this server was started without the triage chat"] };
+    const b = backlogOf(name);
+    if (!b.ok) return b;
+    if (typeof issue !== "string" || !b.plan.issues.some((i) => i.path === issue)) {
+      return { ok: false as const, status: 404 as const, errors: [`"${String(issue)}" is not an issue in ${b.target.name}'s backlog`] };
+    }
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return { ok: false as const, status: 409 as const, errors: ["the contract is invalid"] };
+    return { ok: true as const, target: b.target, contract: contract.contract, issue, chat };
+  };
+
+  app.get("/api/targets/:name/chat", (c) => {
+    const t = chatTarget(c.req.param("name"), c.req.query("issue"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const messages = t.chat.store.messages(t.target.name, t.issue).map((m): ChatMessageView => {
+      if (m.role !== "agent") return { ...m, prose: m.text, proposal: null };
+      const prose = withoutProposal(m.text);
+      if (m.appliedCommit) return { ...m, prose, proposal: { state: "applied", commit: m.appliedCommit } };
+      const p = previewOf(t.target.path, t.contract, m, today());
+      if (p.ok) {
+        return { ...m, prose, proposal: { state: "ready", diff: lineDiff(p.current, p.plan.issueText), newFiles: p.plan.newFiles } };
+      }
+      return { ...m, prose, proposal: p.error === "this reply has no proposal" ? null : { state: "blocked", reason: p.error } };
+    });
+    return c.json({ messages, live: t.chat.service.live(t.target.name, t.issue) } satisfies ChatView);
+  });
+
+  app.post("/api/targets/:name/chat", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; text?: unknown } | null;
+    if (typeof body?.text !== "string" || !body.text.trim()) return c.json({ errors: ['send {"issue": "<path>", "text": "<message>"}'] }, 400);
+    const t = chatTarget(c.req.param("name"), body.issue);
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const r = t.chat.service.send(t.target, t.contract, t.issue, body.text.trim());
+    return r.ok ? c.json({ sent: true }, 202) : c.json({ errors: [r.error] }, 409);
+  });
+
+  app.post("/api/targets/:name/chat/stop", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown } | null;
+    const t = chatTarget(c.req.param("name"), body?.issue);
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    return t.chat.service.stop(t.target.name, t.issue) ? c.json({ stopping: true }, 202) : c.json({ errors: ["the agent is not answering"] }, 409);
+  });
+
+  app.post("/api/targets/:name/chat/apply", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; message?: unknown } | null;
+    if (typeof body?.message !== "number") return c.json({ errors: ['send {"issue": "<path>", "message": <reply id>}'] }, 400);
+    const t = chatTarget(c.req.param("name"), body.issue);
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    if (runner?.isActive(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
+    if (t.chat.service.isActive(t.target.name, t.issue)) return c.json({ errors: ["the agent is still answering; apply when it is done"] }, 409);
+    const r = await t.chat.service.apply(t.target, t.contract, t.issue, body.message);
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
   });
 

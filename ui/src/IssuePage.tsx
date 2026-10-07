@@ -1,12 +1,22 @@
 import { useEffect, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { fmtList, fmtNumber, load, pickSentence, statusLabel, type BacklogPlan, type IssueDetail, type Load } from "./api.ts";
+import {
+  fmtList,
+  fmtNumber,
+  load,
+  pickSentence,
+  statusLabel,
+  type BacklogPlan,
+  type IssueDetail,
+  type Load,
+} from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 import { RunButton } from "./RunButton.tsx";
 import { RunHistory } from "./RunHistory.tsx";
 import { TriageForm } from "./TriageForm.tsx";
+import { Chat } from "./Chat.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 export function IssuePage({
@@ -18,6 +28,7 @@ export function IssuePage({
   version,
   canRun,
   runSignal,
+  chatSignal,
 }: {
   target: string;
   path: string;
@@ -27,6 +38,7 @@ export function IssuePage({
   version: number;
   canRun: boolean;
   runSignal: number;
+  chatSignal: number;
 }) {
   const [detail, setDetail] = useState<Load<IssueDetail>>({ state: "loading" });
 
@@ -36,9 +48,9 @@ export function IssuePage({
 
   useEffect(() => {
     let live = true;
-    load<IssueDetail>(`/api/targets/${encodeURIComponent(target)}/issue?path=${encodeURIComponent(path)}`).then(
-      (d) => live && setDetail(d),
-    );
+    load<IssueDetail>(
+      `/api/targets/${encodeURIComponent(target)}/issue?path=${encodeURIComponent(path)}`,
+    ).then((d) => live && setDetail(d));
     return () => {
       live = false;
     };
@@ -46,64 +58,117 @@ export function IssuePage({
 
   const backLink = (
     <a className="back" {...linkTo(back, go)}>
-      Back to {back.view === "queue" ? "your queue" : back.view === "inbox" ? "the inbox" : "the board"}
+      Back to{" "}
+      {back.view === "queue"
+        ? "your queue"
+        : back.view === "inbox"
+          ? "the inbox"
+          : "the board"}
     </a>
   );
 
-  if (detail.state === "loading") return <>{backLink}<p className="empty">Opening the issue…</p></>;
-  if (detail.state === "error") return <>{backLink}<Problem title="This issue can't be opened" errors={detail.errors} /></>;
+  if (detail.state === "loading")
+    return (
+      <>
+        {backLink}
+        <p className="empty">Opening the issue…</p>
+      </>
+    );
+  if (detail.state === "error")
+    return (
+      <>
+        {backLink}
+        <Problem title="This issue can't be opened" errors={detail.errors} />
+      </>
+    );
 
   const { issue, markdown, statuses } = detail.data;
-  const deps = issue.dependsOn.length ? `Depends on ${fmtList(issue.dependsOn)}` : issue.independent ? "Independent" : "No dependencies listed";
+  const deps = issue.dependsOn.length
+    ? `Depends on ${fmtList(issue.dependsOn)}`
+    : issue.independent
+      ? "Independent"
+      : "No dependencies listed";
 
   return (
-    <article className="issue" aria-labelledby="issue-title">
-      {backLink}
-      <header className="issue-header">
-        <p className="issue-feature">{issue.feature}</p>
-        <h3 id="issue-title" className="issue-title">
-          <span className="issue-number">{fmtNumber(issue)}</span> {issue.title}
-        </h3>
-        <dl className="issue-facts">
-          <div>
-            <dt>Status</dt>
-            <dd>
-              <Lamp tone={issue.tone} /> {statusLabel(issue.status)}
-              {issue.statusDate && `, ${issue.statusDate}`}
-            </dd>
-          </div>
-          <div>
-            <dt>Dependencies</dt>
-            <dd>{deps}</dd>
-          </div>
-          <div>
-            <dt>Can it run?</dt>
-            <dd className="can-run">
-              {pickSentence(issue, plan.pickOrder[0] === issue.path)}
-              {issue.pick.state === "pickable" &&
-                (canRun ? <RunButton target={target} issue={issue.path} go={go} /> : <span>Another run is active on this target.</span>)}
-            </dd>
-          </div>
-          <div>
-            <dt>File</dt>
-            <dd className="issue-path">{issue.path}</dd>
-          </div>
-        </dl>
-      </header>
-      <section aria-labelledby="issue-triage-title">
-        <h4 id="issue-triage-title" className="section-title">
-          Triage
-        </h4>
-        <TriageForm target={target} issue={issue.path} status={issue.status} statuses={statuses} canEdit={canRun} />
-      </section>
-      <section aria-labelledby="issue-runs-title">
-        <h4 id="issue-runs-title" className="section-title">
-          Runs of this issue
-        </h4>
-        <RunHistory target={target} issue={issue.path} plan={plan} signal={runSignal} from={{ ...back, issue: issue.path }} go={go} />
-      </section>
-      <div className="prose">
-        <Markdown remarkPlugins={[remarkGfm]}>{withoutTitle(markdown)}</Markdown>
+    <article className="issue issue-page" aria-labelledby="issue-title">
+      <div className="issue-head">
+        {backLink}
+        <header className="issue-header">
+          <p className="issue-feature">{issue.feature}</p>
+          <h3 id="issue-title" className="issue-title">
+            <span className="issue-number">{fmtNumber(issue)}</span>{" "}
+            {issue.title}
+          </h3>
+          <dl className="issue-facts">
+            <div>
+              <dt>Status</dt>
+              <dd>
+                <Lamp tone={issue.tone} /> {statusLabel(issue.status)}
+                {issue.statusDate && `, ${issue.statusDate}`}
+              </dd>
+            </div>
+            <div>
+              <dt>Dependencies</dt>
+              <dd>{deps}</dd>
+            </div>
+            <div>
+              <dt>Can it run?</dt>
+              <dd className="can-run">
+                {pickSentence(issue, plan.pickOrder[0] === issue.path)}
+                {issue.pick.state === "pickable" &&
+                  (canRun ? (
+                    <RunButton target={target} issue={issue.path} go={go} />
+                  ) : (
+                    <span>Another run is active on this target.</span>
+                  ))}
+              </dd>
+            </div>
+            <div>
+              <dt>File</dt>
+              <dd className="issue-path">{issue.path}</dd>
+            </div>
+          </dl>
+        </header>
+        <section aria-labelledby="issue-triage-title">
+          <h4 id="issue-triage-title" className="section-title">
+            Triage
+          </h4>
+          <TriageForm
+            target={target}
+            issue={issue.path}
+            status={issue.status}
+            statuses={statuses}
+            canEdit={canRun}
+          />
+        </section>
+      </div>
+      <aside className="issue-chat">
+        <Chat
+          target={target}
+          issue={issue.path}
+          signal={chatSignal}
+          canApply={canRun}
+        />
+      </aside>
+      <div className="issue-body">
+        <section aria-labelledby="issue-runs-title">
+          <h4 id="issue-runs-title" className="section-title">
+            Runs of this issue
+          </h4>
+          <RunHistory
+            target={target}
+            issue={issue.path}
+            plan={plan}
+            signal={runSignal}
+            from={{ ...back, issue: issue.path }}
+            go={go}
+          />
+        </section>
+        <div className="prose">
+          <Markdown remarkPlugins={[remarkGfm]}>
+            {withoutTitle(markdown)}
+          </Markdown>
+        </div>
       </div>
     </article>
   );
