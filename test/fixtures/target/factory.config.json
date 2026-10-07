@@ -1,0 +1,19 @@
+{
+  "backlog": ".scratch/*/issues/*.md",
+  "status": {
+    "pattern": "^Status: ([a-z-]+)(?: \\((\\d{4}-\\d{2}-\\d{2})\\))?",
+    "pickable": ["ready-for-agent"],
+    "done": "done",
+    "escalated": ["needs-info", "needs-human"],
+    "human": ["ready-for-human", "needs-triage"],
+    "neverPick": ["needs-info", "needs-human", "ready-for-human", "wontfix", "needs-triage"]
+  },
+  "dependsOn": "^Depends on ([0-9, ]+)",
+  "independent": "^Independent\\.",
+  "comments": "## Comments",
+  "loops": {
+    "issue": { "command": "/issue-loop {path}", "gate": "npm run gate:app", "timeoutSeconds": 7200 }
+  },
+  "branch": "main",
+  "backlogCommitPrefix": "chore(backlog):"
+}

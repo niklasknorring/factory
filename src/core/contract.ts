@@ -1,0 +1,150 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+export const CONTRACT_FILE = "factory.config.json";
+
+export type LoopSpec = { command: string; gate: string; timeoutSeconds: number };
+
+/** How a target repo describes itself to the factory. Everything target-specific comes from here. */
+export type TargetContract = {
+  /** Glob relative to the target root; `*` matches one path segment. Directory wildcards name the feature. */
+  backlog: string;
+  status: {
+    /** Group 1 = status, optional group 2 = date. */
+    pattern: RegExp;
+    pickable: string[];
+    done: string;
+    escalated: string[];
+    /** Statuses that mean "the owner's turn". */
+    human: string[];
+    neverPick: string[];
+  };
+  /** Group 1 = the dependency list text; every number in it is a dependency. */
+  dependsOn: RegExp;
+  independent: RegExp;
+  comments: string;
+  acceptance: string;
+  loops: Record<string, LoopSpec>;
+  branch: string;
+  backlogCommitPrefix: string;
+};
+
+export type ContractResult = { ok: true; contract: TargetContract } | { ok: false; errors: string[] };
+
+export type ContractState =
+  | { state: "valid"; contract: TargetContract }
+  | { state: "missing" }
+  | { state: "invalid"; errors: string[] };
+
+/** Parse and validate a contract. Collects every problem rather than stopping at the first. */
+export function parseContract(text: string): ContractResult {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, errors: [`not valid JSON: ${(e as Error).message}`] };
+  }
+  if (!isObject(raw)) return { ok: false, errors: ["top level must be an object"] };
+
+  const errors: string[] = [];
+  const str = (v: unknown, at: string): string => {
+    if (typeof v === "string" && v !== "") return v;
+    errors.push(`${at} must be a non-empty string`);
+    return "";
+  };
+  const strList = (v: unknown, at: string, required = true): string[] => {
+    if (v === undefined && !required) return [];
+    if (Array.isArray(v) && v.every((s) => typeof s === "string" && s !== "")) return v as string[];
+    errors.push(`${at} must be an array of non-empty strings`);
+    return [];
+  };
+  const regex = (v: unknown, at: string, minGroups: number): RegExp => {
+    const source = str(v, at);
+    if (source === "") return /$^/;
+    let re: RegExp;
+    try {
+      re = new RegExp(source, "m");
+    } catch (e) {
+      errors.push(`${at} is not a valid regular expression: ${(e as Error).message}`);
+      return /$^/;
+    }
+    // Count capture groups by matching the empty alternative.
+    const groups = new RegExp(`${source}|`, "m").exec("")!.length - 1;
+    if (groups < minGroups) errors.push(`${at} needs at least ${minGroups} capture group(s), has ${groups}`);
+    return re;
+  };
+
+  const backlog = str(raw.backlog, "backlog");
+  if (backlog.startsWith("/") || backlog.split("/").includes("..")) {
+    errors.push("backlog must be a relative path inside the target");
+  }
+
+  const s = isObject(raw.status) ? raw.status : (errors.push("status must be an object"), {} as Record<string, unknown>);
+  const status = {
+    pattern: regex(s.pattern, "status.pattern", 1),
+    pickable: strList(s.pickable, "status.pickable"),
+    done: str(s.done, "status.done"),
+    escalated: strList(s.escalated, "status.escalated"),
+    human: strList(s.human, "status.human", false),
+    neverPick: strList(s.neverPick, "status.neverPick"),
+  };
+  for (const p of status.pickable) {
+    if (status.neverPick.includes(p)) errors.push(`status "${p}" is both pickable and in neverPick`);
+    if (status.escalated.includes(p)) errors.push(`status "${p}" is both pickable and escalated`);
+  }
+  if (status.pickable.includes(status.done)) errors.push(`status "${status.done}" is both pickable and done`);
+  for (const e of status.escalated) {
+    if (!status.neverPick.includes(e)) errors.push(`escalated status "${e}" must also be in neverPick`);
+  }
+
+  const dependsOn = regex(raw.dependsOn, "dependsOn", 1);
+  const independent = regex(raw.independent, "independent", 0);
+  const comments = str(raw.comments, "comments");
+  const acceptance = raw.acceptance === undefined ? "## Acceptance" : str(raw.acceptance, "acceptance");
+
+  const loops: Record<string, LoopSpec> = {};
+  if (!isObject(raw.loops) || Object.keys(raw.loops).length === 0) {
+    errors.push("loops must be an object with at least one loop");
+  } else {
+    for (const [name, l] of Object.entries(raw.loops)) {
+      const at = `loops.${name}`;
+      if (!isObject(l)) {
+        errors.push(`${at} must be an object`);
+        continue;
+      }
+      const command = str(l.command, `${at}.command`);
+      if (command !== "" && !command.includes("{path}")) errors.push(`${at}.command must contain {path}`);
+      const t = l.timeoutSeconds;
+      if (typeof t !== "number" || !Number.isInteger(t) || t <= 0) {
+        errors.push(`${at}.timeoutSeconds must be a positive integer`);
+      }
+      loops[name] = { command, gate: str(l.gate, `${at}.gate`), timeoutSeconds: t as number };
+    }
+  }
+
+  const branch = str(raw.branch, "branch");
+  const backlogCommitPrefix = str(raw.backlogCommitPrefix, "backlogCommitPrefix");
+
+  if (errors.length > 0) return { ok: false, errors };
+  return {
+    ok: true,
+    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, branch, backlogCommitPrefix },
+  };
+}
+
+/** Read the contract at a target's root. A missing file is its own state, not an error list. */
+export function loadContract(targetPath: string): ContractState {
+  let text: string;
+  try {
+    text = readFileSync(join(targetPath, CONTRACT_FILE), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOENT") return { state: "missing" };
+    return { state: "invalid", errors: [`cannot read ${CONTRACT_FILE}: ${(e as Error).message}`] };
+  }
+  const r = parseContract(text);
+  return r.ok ? { state: "valid", contract: r.contract } : { state: "invalid", errors: r.errors };
+}
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}

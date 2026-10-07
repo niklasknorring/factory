@@ -240,11 +240,13 @@ field names may be refined while building module 1):
     "pickable": ["ready-for-agent"],
     "done": "done",
     "escalated": ["needs-info", "needs-human"],
+    "human": ["ready-for-human", "needs-triage"],
     "neverPick": ["needs-info", "needs-human", "ready-for-human", "wontfix", "needs-triage"]
   },
-  "dependsOn": "Depends on (\\d+)",
+  "dependsOn": "^Depends on ([0-9, ]+)",
   "independent": "^Independent\\.",
   "comments": "## Comments",
+  "acceptance": "## Acceptance",
   "loops": {
     "issue": {
       "command": "/issue-loop {path}",

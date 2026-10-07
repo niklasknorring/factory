@@ -6,9 +6,11 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 
 const root = resolve(import.meta.dirname, "../..");
-const result = loadConfig(resolve(root, "factory.json"));
+// FACTORY_CONFIG points at another config, e.g. to run a second instance on another port.
+const configFile = process.env.FACTORY_CONFIG ? resolve(process.env.FACTORY_CONFIG) : resolve(root, "factory.json");
+const result = loadConfig(configFile);
 if (!result.ok) {
-  console.error("factory.json is invalid:\n" + result.errors.map((e) => `  - ${e}`).join("\n"));
+  console.error(`${configFile} is invalid:\n` + result.errors.map((e) => `  - ${e}`).join("\n"));
   process.exit(1);
 }
 const config = result.config;

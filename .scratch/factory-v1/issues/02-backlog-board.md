@@ -1,6 +1,6 @@
 # Read-only backlog board
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Depends on 01. PRD module 2, stories 3, 4, 5, 9, 10.
 
@@ -35,3 +35,24 @@ contract's patterns.
   counts as `grep -h "^Status:" .scratch/*/issues/*.md` (record both).
 - Screenshot of the board, light and dark, and at 390px width.
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- `src/core/glob.ts` (single-segment `*`, no dependency), `src/core/backlog.ts`
+  (`parseIssue`, `readBacklog`, `planBacklog`). Header-only parsing: text before
+  the first `## ` heading, so quotes under Comments never count. Titles that
+  repeat the file's number ("04 — …") drop it.
+- `GET /api/targets/:name/backlog` → `{ issues, pickOrder, lanes }`; 404/409
+  with `{ errors }` otherwise.
+- Board: per-status summary, "Next up" (first five), lanes grouped by feature,
+  "Runs next", "Blocked by 01", missing-dependency warning, done date, "No
+  acceptance section" on ready issues. Lanes scroll sideways; stacked below 40rem.
+- Real-data check against a copy of riddarhuset2's `.scratch/` + the fixture
+  contract: board 8 ready-for-agent / 9 ready-for-human / 6 needs-triage /
+  1 wontfix / 3 done = `grep -h "^Status:" .scratch/*/issues/*.md` exactly.
+- Found while checking: several older riddarhuset2 issues
+  (lineage-bundle-escape-hatch, read-time-descriptor-classification) state
+  dependencies only in prose, so they show as runnable — same as
+  `/issue-loop` would. Fix belongs in riddarhuset2's backlog, not here.

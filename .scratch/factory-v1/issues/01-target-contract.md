@@ -1,6 +1,6 @@
 # Load a target's contract and show whether it is valid
 
-Status: ready-for-agent
+Status: done (2026-10-07)
 
 Independent. PRD §"Target contract (v1)", stories 1–2.
 
@@ -30,3 +30,24 @@ and the rail shows the result per target.
   with temp dirs holding valid, invalid and missing contracts).
 - The rail shows the three states with text beside the lamp (screenshot).
 - `npm run gate` green.
+
+## Comments
+
+2026-10-07 — Built.
+
+- `src/core/contract.ts`: `parseContract` (collects every problem; invalid
+  regex and missing capture groups reported by field; contradictory status
+  sets rejected) and `loadContract` (`valid` / `missing` / `invalid`).
+  Patterns compile with the `m` flag.
+- Contract changes vs the PRD draft, synced into PRD, README and riddarhuset2's
+  issue: `dependsOn` captures the whole list (`^Depends on ([0-9, ]+)`);
+  new optional `status.human` and `acceptance`.
+- `/api/targets` adds `contract: { state, errors? }`.
+- Rail shows lamp + "Ready" / "Contract invalid" / "No factory.config.json" /
+  "Folder not found". Deviation: the error list is shown in the board panel
+  for the selected target, not under the rail entry — showing it in both was
+  noisy and the rail got too long.
+- Tests: `test/contract.test.ts`, `test/app.test.ts` (temp dirs with valid,
+  invalid, missing contracts). Screenshots of all states checked
+  (light, dark, 390px). `FACTORY_CONFIG` env var added so a second instance
+  can run on another port.
