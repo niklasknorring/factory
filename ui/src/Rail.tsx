@@ -1,12 +1,15 @@
 import type { Load, TargetView, Tone } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
+import type { LiveState } from "./live.ts";
 
 export function Rail({
   targets,
+  live,
   selected,
   onSelect,
 }: {
   targets: Load<TargetView[]>;
+  live: LiveState;
   selected: string | null;
   onSelect: (name: string) => void;
 }) {
@@ -14,13 +17,28 @@ export function Rail({
     <aside className="rail" aria-label="Targets">
       <h1 className="wordmark">Factory</h1>
 
-      <p className="server">
-        <Lamp tone={targets.state === "error" ? "stop" : targets.state === "ready" ? "ready" : "idle"} />
-        {targets.state === "error"
-          ? "Server not reachable"
-          : targets.state === "ready"
-            ? "Server running on this machine"
-            : "Connecting…"}
+      <p className="server" role="status">
+        {live === "paused" ? (
+          <>
+            <Lamp tone="running" />
+            Live updates paused. Reconnecting…
+          </>
+        ) : targets.state === "error" ? (
+          <>
+            <Lamp tone="stop" />
+            Server not reachable
+          </>
+        ) : targets.state === "ready" && live === "live" ? (
+          <>
+            <Lamp tone="ready" />
+            Live, on this machine
+          </>
+        ) : (
+          <>
+            <Lamp tone="idle" />
+            Connecting…
+          </>
+        )}
       </p>
 
       <h2 className="rail-heading">Targets</h2>

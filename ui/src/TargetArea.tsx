@@ -7,19 +7,35 @@ import { Queue } from "./Queue.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 /** The selected target's area: tabs, then the board, your queue, or one issue. */
-export function TargetArea({ target, place, go }: { target: TargetView | null; place: Place; go: (p: Place) => void }) {
+export function TargetArea({
+  target,
+  place,
+  go,
+  version,
+}: {
+  target: TargetView | null;
+  place: Place;
+  go: (p: Place) => void;
+  /** Changes when the backlog changed on disk. */
+  version: number;
+}) {
   const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
   const ready = !!target?.reachable && target.contract?.state === "valid";
+
+  // A new target shows "Reading…"; a refresh of the same target swaps data in place, without a flash.
+  useEffect(() => {
+    if (!target || !ready) return;
+    setPlan({ state: "loading" });
+  }, [target?.name, ready]);
 
   useEffect(() => {
     if (!target || !ready) return;
     let live = true;
-    setPlan({ state: "loading" });
     load<BacklogPlan>(`/api/targets/${encodeURIComponent(target.name)}/backlog`).then((p) => live && setPlan(p));
     return () => {
       live = false;
     };
-  }, [target?.name, ready]);
+  }, [target?.name, ready, version]);
 
   if (!target) {
     return (
@@ -57,7 +73,7 @@ export function TargetArea({ target, place, go }: { target: TargetView | null; p
       ) : plan.state === "error" ? (
         <Problem title="The backlog can't be read" errors={plan.errors} />
       ) : place.issue ? (
-        <IssuePage target={target.name} path={place.issue} plan={plan.data} back={at(place.view)} go={go} />
+        <IssuePage target={target.name} path={place.issue} plan={plan.data} back={at(place.view)} go={go} version={version} />
       ) : place.view === "queue" ? (
         <Queue target={target.name} plan={plan.data} go={go} />
       ) : (

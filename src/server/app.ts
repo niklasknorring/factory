@@ -1,6 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
+import { streamSSE } from "hono/streaming";
+import type { EventBus } from "./events.ts";
 import type { FactoryConfig } from "./config.ts";
 import { loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
@@ -19,7 +21,7 @@ export type TargetView = {
 export type IssueDetail = { issue: PlannedIssue; markdown: string };
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig) {
+export function createApp(config: FactoryConfig, bus?: EventBus) {
   const app = new Hono();
 
   app.get("/api/health", (c) => c.json({ ok: true }));
@@ -67,6 +69,38 @@ export function createApp(config: FactoryConfig) {
     const markdown = readFileSync(join(b.target.path, issue.path), "utf8");
     return c.json({ issue, markdown } satisfies IssueDetail);
   });
+
+  // One stream for all live updates. A ping every 15 s keeps proxies from closing it.
+  app.get("/api/events", (c) =>
+    streamSSE(c, async (stream) => {
+      const queue: string[] = [];
+      let wake: (() => void) | undefined;
+      let timer: NodeJS.Timeout | undefined;
+      const unsubscribe = bus?.subscribe((e) => {
+        queue.push(JSON.stringify(e));
+        wake?.();
+      });
+      // Closing the stream must also clear the ping timer, or every closed tab leaves one behind.
+      stream.onAbort(() => {
+        unsubscribe?.();
+        clearTimeout(timer);
+        wake?.();
+      });
+      await stream.writeSSE({ event: "hello", data: "{}" });
+      for (;;) {
+        while (queue.length && !stream.aborted) await stream.writeSSE({ event: "factory", data: queue.shift()! });
+        // The abort can land while a write is in flight; check before arming a new timer.
+        if (stream.aborted) break;
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+          timer = setTimeout(resolve, 15_000);
+        });
+        clearTimeout(timer);
+        if (stream.aborted) break;
+        if (!queue.length) await stream.writeSSE({ event: "ping", data: "{}" });
+      }
+    }),
+  );
 
   return app;
 }

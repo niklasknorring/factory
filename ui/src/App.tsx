@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { load, type Load, type TargetView } from "./api.ts";
 import { TargetArea } from "./TargetArea.tsx";
+import { useLive } from "./live.ts";
 import { usePlace } from "./nav.ts";
 import { Rail } from "./Rail.tsx";
 
@@ -8,9 +9,21 @@ export function App() {
   const [targets, setTargets] = useState<Load<TargetView[]>>({ state: "loading" });
   const [place, go] = usePlace();
 
+  // Bumped when the selected target's backlog changes on disk; views refetch on it.
+  const [version, setVersion] = useState(0);
+  const [targetsVersion, setTargetsVersion] = useState(0);
+
   useEffect(() => {
-    load<TargetView[]>("/api/targets").then(setTargets);
-  }, []);
+    load<TargetView[]>("/api/targets").then((t) =>
+      // Keep showing the old list if a background refresh fails.
+      setTargets((old) => (t.state === "error" && old.state === "ready" ? old : t)),
+    );
+  }, [targetsVersion]);
+
+  const live = useLive((e) => {
+    if (e.type === "targets-changed" || e.type === "resync") setTargetsVersion((v) => v + 1);
+    if (e.type === "resync" || (e.type === "backlog-changed" && e.target === place.target)) setVersion((v) => v + 1);
+  });
 
   // Default to the first usable target once the list arrives.
   useEffect(() => {
@@ -23,8 +36,8 @@ export function App() {
 
   return (
     <div className="shell">
-      <Rail targets={targets} selected={place.target} onSelect={(name) => go({ target: name, view: "board", issue: null })} />
-      <TargetArea target={target} place={place} go={go} />
+      <Rail targets={targets} live={live} selected={place.target} onSelect={(name) => go({ target: name, view: "board", issue: null })} />
+      <TargetArea target={target} place={place} go={go} version={version} />
     </div>
   );
 }

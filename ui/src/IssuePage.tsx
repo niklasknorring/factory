@@ -12,25 +12,30 @@ export function IssuePage({
   plan,
   back,
   go,
+  version,
 }: {
   target: string;
   path: string;
   plan: BacklogPlan;
   back: Place;
   go: (p: Place) => void;
+  version: number;
 }) {
   const [detail, setDetail] = useState<Load<IssueDetail>>({ state: "loading" });
 
   useEffect(() => {
-    let live = true;
     setDetail({ state: "loading" });
+  }, [target, path]);
+
+  useEffect(() => {
+    let live = true;
     load<IssueDetail>(`/api/targets/${encodeURIComponent(target)}/issue?path=${encodeURIComponent(path)}`).then(
       (d) => live && setDetail(d),
     );
     return () => {
       live = false;
     };
-  }, [target, path]);
+  }, [target, path, version]);
 
   const backLink = (
     <a className="back" {...linkTo(back, go)}>

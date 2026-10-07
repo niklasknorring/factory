@@ -4,6 +4,8 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
+import { EventBus } from "./events.ts";
+import { watchTarget } from "./watch.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 // FACTORY_CONFIG points at another config, e.g. to run a second instance on another port.
@@ -16,7 +18,10 @@ if (!result.ok) {
 const config = result.config;
 mkdirSync(config.dataDir, { recursive: true });
 
-const app = createApp(config);
+const bus = new EventBus();
+for (const t of config.targets) watchTarget(t, bus);
+
+const app = createApp(config, bus);
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.
 app.use("/*", serveStatic({ root: "ui/dist" }));
 

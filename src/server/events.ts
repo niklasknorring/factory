@@ -1,0 +1,26 @@
+/** Everything the server tells open browsers. One stream, typed events; run events join later. */
+export type FactoryEvent = { type: "backlog-changed"; target: string } | { type: "targets-changed" };
+
+export class EventBus {
+  #listeners = new Set<(e: FactoryEvent) => void>();
+
+  subscribe(fn: (e: FactoryEvent) => void): () => void {
+    this.#listeners.add(fn);
+    return () => this.#listeners.delete(fn);
+  }
+
+  publish(e: FactoryEvent): void {
+    for (const fn of this.#listeners) fn(e);
+  }
+}
+
+/** Trailing debounce: a burst of calls becomes one call `ms` after the last of them. */
+export function coalesce(fn: () => void, ms: number): { (): void; cancel(): void } {
+  let timer: NodeJS.Timeout | undefined;
+  const call = () => {
+    clearTimeout(timer);
+    timer = setTimeout(fn, ms);
+  };
+  call.cancel = () => clearTimeout(timer);
+  return call;
+}
