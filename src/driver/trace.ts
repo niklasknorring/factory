@@ -3,8 +3,9 @@ import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent } from "./stream.ts";
 
-export type RunStatus = "running" | "done" | "failed";
-export type PhaseName = "agent";
+export type RunStatus = "running" | "done" | "failed" | "aborted";
+export type PhaseName = "preflight" | "agent";
+export type PhaseStatus = "running" | "done" | "failed" | "aborted";
 
 export type Run = {
   id: string;
@@ -19,9 +20,15 @@ export type Run = {
   costUsd: number | null;
   turns: number | null;
   error: string | null;
+  /** HEAD when preflight passed; null if the run never got that far. */
+  headAtStart: string | null;
+  /** Where a stopped run's leftover changes went. */
+  stash: string | null;
+  /** Commits made during the run, "sha subject", oldest first. */
+  commits: string[];
 };
 
-export type Phase = { id: number; runId: string; name: PhaseName; status: "running" | "done" | "failed"; startedAt: string; endedAt: string | null };
+export type Phase = { id: number; runId: string; name: PhaseName; status: PhaseStatus; startedAt: string; endedAt: string | null };
 
 export type StoredEvent = { id: number; runId: string; phaseId: number | null; at: string; event: AgentEvent };
 
@@ -57,6 +64,11 @@ export class TraceStore {
       CREATE INDEX IF NOT EXISTS events_run ON events(run_id, id);
       CREATE INDEX IF NOT EXISTS runs_target ON runs(target, started_at);
     `);
+    // Columns added after the first schema; add them to older databases.
+    const have = new Set((this.db.prepare(`PRAGMA table_info(runs)`).all() as { name: string }[]).map((c) => c.name));
+    for (const [col, type] of [["head_at_start", "TEXT"], ["stash", "TEXT"], ["commits", "TEXT"]] as const) {
+      if (!have.has(col)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${col} ${type}`);
+    }
   }
 
   private now: () => Date;
@@ -69,10 +81,27 @@ export class TraceStore {
     return this.getRun(r.id)!;
   }
 
-  finishRun(id: string, f: { status: Exclude<RunStatus, "running">; costUsd?: number | null; turns?: number | null; error?: string | null }) {
+  finishRun(
+    id: string,
+    f: {
+      status: Exclude<RunStatus, "running">;
+      costUsd?: number | null;
+      turns?: number | null;
+      error?: string | null;
+      stash?: string | null;
+      commits?: string[];
+    },
+  ) {
     this.db
-      .prepare(`UPDATE runs SET status = ?, ended_at = ?, cost_usd = COALESCE(?, cost_usd), turns = COALESCE(?, turns), error = ? WHERE id = ?`)
-      .run(f.status, this.ts(), f.costUsd ?? null, f.turns ?? null, f.error ?? null, id);
+      .prepare(
+        `UPDATE runs SET status = ?, ended_at = ?, cost_usd = COALESCE(?, cost_usd), turns = COALESCE(?, turns), error = ?,
+         stash = COALESCE(?, stash), commits = COALESCE(?, commits) WHERE id = ?`,
+      )
+      .run(f.status, this.ts(), f.costUsd ?? null, f.turns ?? null, f.error ?? null, f.stash ?? null, f.commits ? JSON.stringify(f.commits) : null, id);
+  }
+
+  setHeadAtStart(id: string, head: string) {
+    this.db.prepare(`UPDATE runs SET head_at_start = ? WHERE id = ?`).run(head, id);
   }
 
   startPhase(runId: string, name: PhaseName): number {
@@ -80,7 +109,7 @@ export class TraceStore {
     return Number(r.lastInsertRowid);
   }
 
-  endPhase(phaseId: number, status: "done" | "failed") {
+  endPhase(phaseId: number, status: Exclude<PhaseStatus, "running">) {
     this.db.prepare(`UPDATE phases SET status = ?, ended_at = ? WHERE id = ?`).run(status, this.ts(), phaseId);
   }
 
@@ -156,5 +185,8 @@ function toRun(r: Record<string, any>): Run {
     costUsd: r.cost_usd,
     turns: r.turns,
     error: r.error,
+    headAtStart: r.head_at_start ?? null,
+    stash: r.stash ?? null,
+    commits: r.commits ? JSON.parse(r.commits) : [],
   };
 }

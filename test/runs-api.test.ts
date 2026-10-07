@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -9,45 +9,42 @@ import { EventBus } from "../src/server/events.ts";
 import { localExecutor } from "../src/driver/executor.ts";
 import { Runner } from "../src/driver/runner.ts";
 import { TraceStore } from "../src/driver/trace.ts";
+import { FIX, gitOut, gitTarget } from "./helpers.ts";
 
-const FIX = join(import.meta.dirname, "fixtures");
-process.env.FAKE_TRANSCRIPT = join(FIX, "streams/read-title.jsonl");
-process.env.FAKE_EXIT = "0";
-
-function makeApp(delayMs: string) {
-  process.env.FAKE_DELAY_MS = delayMs;
+function makeApp(env: Record<string, string> = {}) {
+  delete process.env.FAKE_HANG;
+  Object.assign(process.env, { FAKE_TRANSCRIPT: join(FIX, "streams/read-title.jsonl"), FAKE_EXIT: "0", FAKE_DELAY_MS: "0" }, env);
+  const path = gitTarget();
   const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-api-")));
   const bus = new EventBus();
-  const runner = new Runner({ trace, bus, executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]) });
-  const app = createApp(
-    { host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [{ name: "fixture", path: join(FIX, "target") }] },
-    { bus, runner, trace },
-  );
-  return { app, trace };
+  const runner = new Runner({ trace, bus, stopGraceMs: 300, executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]) });
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [{ name: "fixture", path }] }, { bus, runner, trace });
+  return { app, trace, path };
 }
 
+const json = { "content-type": "application/json" };
 const start = (app: ReturnType<typeof makeApp>["app"], issue: string) =>
-  app.request("/api/targets/fixture/runs", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ issue }),
-  });
+  app.request("/api/targets/fixture/runs", { method: "POST", headers: json, body: JSON.stringify({ issue }) });
+
+async function waitForStatus(app: ReturnType<typeof makeApp>["app"], id: string, not = "running") {
+  let view: any;
+  for (let i = 0; i < 200; i++) {
+    view = await (await app.request(`/api/runs/${id}`)).json();
+    if (view.run.status !== not) return view;
+    await sleep(20);
+  }
+  return view;
+}
 
 test("starting a run returns it; the run and its events can be read back by cursor", async () => {
-  const { app } = makeApp("0");
+  const { app } = makeApp();
   const res = await start(app, ".scratch/beta/issues/01-first.md");
   assert.equal(res.status, 201);
   const { run } = (await res.json()) as any;
-  assert.equal(run.status, "running");
 
-  let view: any;
-  for (let i = 0; i < 100; i++) {
-    view = await (await app.request(`/api/runs/${run.id}`)).json();
-    if (view.run.status !== "running") break;
-    await sleep(20);
-  }
+  const view = await waitForStatus(app, run.id);
   assert.equal(view.run.status, "done");
-  assert.deepEqual(view.phases.map((p: any) => p.name), ["agent"]);
+  assert.deepEqual(view.phases.map((p: any) => p.name), ["preflight", "agent"]);
 
   const all = ((await (await app.request(`/api/runs/${run.id}/events`)).json()) as any).events;
   assert.equal(all.length, 8);
@@ -56,7 +53,7 @@ test("starting a run returns it; the run and its events can be read back by curs
 });
 
 test("refuses issues that can't run, unknown issues, and a second run on the same target", async () => {
-  const { app } = makeApp("30");
+  const { app } = makeApp({ FAKE_DELAY_MS: "30" });
   assert.equal((await start(app, ".scratch/alpha/issues/04-rename-entry.md")).status, 409, "blocked issue");
   assert.equal((await start(app, ".scratch/nope.md")).status, 404);
   assert.equal((await start(app, ".scratch/beta/issues/01-first.md")).status, 201);
@@ -68,14 +65,41 @@ test("refuses issues that can't run, unknown issues, and a second run on the sam
   assert.equal(targets[0].activeRun.issue, ".scratch/beta/issues/01-first.md");
 });
 
+test("a dirty tree is refused with the file list, and the refusal is in the history", async () => {
+  const { app, path } = makeApp();
+  writeFileSync(join(path, "scratch-notes.md"), "x");
+  const res = await start(app, ".scratch/beta/issues/01-first.md");
+  assert.equal(res.status, 409);
+  const body = (await res.json()) as any;
+  assert.deepEqual(body.dirty, ["scratch-notes.md"]);
+  assert.match(body.errors[0], /uncommitted/);
+  assert.equal(body.run.status, "failed");
+  const view = (await (await app.request(`/api/runs/${body.run.id}`)).json()) as any;
+  assert.deepEqual(view.phases.map((p: any) => [p.name, p.status]), [["preflight", "failed"]]);
+});
+
+test("stop ends a running run as aborted with a clean tree; stopping again is refused", async () => {
+  const { app, path } = makeApp({ FAKE_HANG: "1" });
+  const { run } = ((await (await start(app, ".scratch/beta/issues/01-first.md")).json()) as any);
+  await sleep(300);
+  const stop = await app.request(`/api/runs/${run.id}/stop`, { method: "POST", headers: json, body: "{}" });
+  assert.equal(stop.status, 202);
+  const view = await waitForStatus(app, run.id);
+  assert.equal(view.run.status, "aborted");
+  assert.equal(view.run.stash, `factory/${run.id}`);
+  assert.equal(gitOut(path, "status", "--porcelain"), "");
+  const again = await app.request(`/api/runs/${run.id}/stop`, { method: "POST", headers: json, body: "{}" });
+  assert.equal(again.status, 409);
+});
+
 test("unknown run ids are 404", async () => {
-  const { app } = makeApp("0");
+  const { app } = makeApp();
   assert.equal((await app.request("/api/runs/nope")).status, 404);
   assert.equal((await app.request("/api/runs/nope/events")).status, 404);
 });
 
 test("runs left open by a previous process are closed as interrupted", () => {
-  const { trace } = makeApp("0");
+  const { trace } = makeApp();
   trace.createRun({ id: "r1", target: "fixture", issue: "x", loop: "issue", prompt: "p", sessionId: "s" });
   trace.startPhase("r1", "agent");
   assert.equal(trace.closeInterrupted(), 1);

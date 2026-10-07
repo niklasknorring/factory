@@ -79,11 +79,17 @@ export function createApp(config: FactoryConfig, { bus, runner, trace }: AppDeps
     const issue = b.plan.issues.find((i) => i.path === body.issue);
     if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
     if (issue.pick.state !== "pickable") return c.json({ errors: [`${issue.path} can't run now (${issue.pick.state})`] }, 409);
-    if (runner.isActive(b.target.name)) return c.json({ errors: [`a run is already active on ${b.target.name}`] }, 409);
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
-    const { run } = runner.start({ target: b.target, contract: contract.contract, issue });
-    return c.json({ run }, 201);
+    const started = await runner.start({ target: b.target, contract: contract.contract, issue });
+    if (!started.ok) return c.json({ errors: started.reasons, dirty: started.dirty, run: started.run }, 409);
+    return c.json({ run: started.run }, 201);
+  });
+
+  app.post("/api/runs/:id/stop", (c) => {
+    if (!runner) return c.json({ errors: ["this server was started without a runner"] }, 503);
+    if (!runner.stop(c.req.param("id"))) return c.json({ errors: ["that run is not running"] }, 409);
+    return c.json({ stopping: true }, 202);
   });
 
   app.get("/api/runs/:id", (c) => {

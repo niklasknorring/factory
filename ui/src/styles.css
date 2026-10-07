@@ -595,6 +595,67 @@ button {
   flex-wrap: wrap;
 }
 
+.run-refusal {
+  display: grid;
+  gap: 2px;
+  flex-basis: 100%;
+  padding: var(--space) calc(var(--space) * 1.5);
+  border-left: 3px solid var(--lamp-stop);
+  background: var(--panel);
+  font-size: var(--step--1);
+}
+
+.run-button.compact .run-refusal {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  width: 16rem;
+  z-index: 2;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.15);
+}
+
+.run-refusal ul {
+  margin: 4px 0 0;
+  padding-left: calc(var(--space) * 2);
+  max-height: 10rem;
+  overflow: auto;
+}
+
+.run-status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space);
+}
+
+.stop-button {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+  margin-left: calc(var(--space) * 2);
+}
+
+.stop-button button {
+  padding: 2px calc(var(--space) * 1.5);
+  border: 1px solid var(--lamp-stop);
+  border-radius: 3px;
+  background: none;
+  color: var(--lamp-stop);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.stop-button button[data-armed] {
+  background: var(--lamp-stop);
+  color: var(--panel);
+}
+
+.commits ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
 .target-run {
   display: flex;
   align-items: center;

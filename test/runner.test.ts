@@ -1,41 +1,52 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { planBacklog, readBacklog } from "../src/core/backlog.ts";
 import { loadContract } from "../src/core/contract.ts";
 import { localExecutor } from "../src/driver/executor.ts";
-import { Runner } from "../src/driver/runner.ts";
+import { Runner, type StartResult } from "../src/driver/runner.ts";
 import { TraceStore } from "../src/driver/trace.ts";
 import { EventBus, type FactoryEvent } from "../src/server/events.ts";
+import { FIX, gitOut, gitTarget, pidAlive } from "./helpers.ts";
 
-const FIX = join(import.meta.dirname, "fixtures");
-const TARGET = { name: "fixture", path: join(FIX, "target") };
 const TRANSCRIPT = join(FIX, "streams/read-title.jsonl");
 const FAKE = join(FIX, "fake-claude.mjs");
+const ISSUE = ".scratch/beta/issues/01-first.md";
 
-const s = loadContract(TARGET.path);
-if (s.state !== "valid") throw new Error("fixture contract invalid");
-const contract = s.contract;
-const b = readBacklog(TARGET.path, contract);
-if (!b.ok) throw new Error(b.errors.join("; "));
-const issue = planBacklog(b.issues, contract).issues.find((i) => i.path === ".scratch/beta/issues/01-first.md")!;
-
-function setup(env: Record<string, string>, command = [process.execPath, FAKE]) {
+function setup(env: Record<string, string> = {}, command = [process.execPath, FAKE]) {
+  for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM"]) delete process.env[k];
   Object.assign(process.env, { FAKE_TRANSCRIPT: TRANSCRIPT, FAKE_DELAY_MS: "0", FAKE_EXIT: "0" }, env);
+  const path = gitTarget();
+  const target = { name: "fixture", path };
+  const s = loadContract(path);
+  if (s.state !== "valid") throw new Error("fixture contract invalid");
+  const b = readBacklog(path, s.contract);
+  if (!b.ok) throw new Error(b.errors.join("; "));
+  const plan = planBacklog(b.issues, s.contract);
+  const issue = (p = ISSUE) => plan.issues.find((i) => i.path === p)!;
   const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-runner-")));
   const bus = new EventBus();
   const seen: FactoryEvent[] = [];
   bus.subscribe((e) => seen.push(e));
-  return { trace, bus, seen, runner: new Runner({ trace, executor: localExecutor(command), bus }) };
+  const runner = new Runner({ trace, executor: localExecutor(command), bus, stopGraceMs: 300 });
+  const start = (p?: string) => runner.start({ target, contract: s.contract, issue: issue(p) });
+  return { path, trace, seen, runner, start };
 }
 
-test("a run stores the run, its agent phase and every event; raw stream kept verbatim", async () => {
+function started(r: StartResult) {
+  assert.ok(r.ok, r.ok ? "" : r.reasons.join("; "));
+  return r;
+}
+
+test("a run passes preflight, stores every event, and keeps the raw stream verbatim", async () => {
   const argsFile = join(mkdtempSync(join(tmpdir(), "factory-args-")), "args.json");
-  const { trace, seen, runner } = setup({ FAKE_ARGS_FILE: argsFile });
-  const { run, finished } = runner.start({ target: TARGET, contract, issue });
+  const { path, trace, seen, runner, start } = setup({ FAKE_ARGS_FILE: argsFile });
+  const { run, finished } = started(await start());
   assert.equal(run.status, "running");
+  assert.equal(run.headAtStart, gitOut(path, "rev-parse", "HEAD"));
   assert.ok(runner.isActive("fixture"));
 
   const done = await finished;
@@ -43,46 +54,125 @@ test("a run stores the run, its agent phase and every event; raw stream kept ver
   assert.equal(done.costUsd, 0.3302604);
   assert.equal(done.turns, 2);
   assert.equal(done.error, null);
+  assert.deepEqual(done.commits, []);
   assert.ok(!runner.isActive("fixture"));
 
   const { argv, cwd } = JSON.parse(readFileSync(argsFile, "utf8"));
-  assert.deepEqual(argv.slice(0, 2), ["-p", "/issue-loop .scratch/beta/issues/01-first.md"]);
+  assert.deepEqual(argv.slice(0, 2), ["-p", `/issue-loop ${ISSUE}`]);
   assert.equal(argv[argv.indexOf("--session-id") + 1], run.sessionId);
   assert.ok(argv.includes("stream-json") && argv.includes("--verbose"));
-  assert.equal(cwd, TARGET.path);
+  assert.equal(cwd, path);
 
   const expectedRaw = readFileSync(TRANSCRIPT, "utf8").replaceAll("11111111-1111-4111-8111-111111111111", run.sessionId);
   assert.equal(readFileSync(trace.rawPath(run.id), "utf8"), expectedRaw);
 
   const phases = trace.phases(run.id);
-  assert.deepEqual(phases.map((p) => [p.name, p.status]), [["agent", "done"]]);
+  assert.deepEqual(phases.map((p) => [p.name, p.status]), [["preflight", "done"], ["agent", "done"]]);
   const events = trace.events(run.id);
   assert.deepEqual(events.map((e) => e.event.kind), ["hook", "hook", "other", "init", "tool_use", "tool_result", "text", "result"]);
-  assert.ok(events.every((e) => e.phaseId === phases[0]!.id));
+  assert.ok(events.every((e) => e.phaseId === phases[1]!.id));
   assert.deepEqual(trace.events(run.id, events[5]!.id).map((e) => e.event.kind), ["text", "result"], "cursor read");
-
   assert.ok(seen.some((e) => e.type === "run-changed" && e.runId === run.id));
 });
 
 test("a non-zero exit fails the run with the reason", async () => {
-  const { runner } = setup({ FAKE_EXIT: "2" });
-  const run = await runner.start({ target: TARGET, contract, issue }).finished;
+  const { start } = setup({ FAKE_EXIT: "2" });
+  const run = await started(await start()).finished;
   assert.equal(run.status, "failed");
   assert.match(run.error!, /exited with code 2: fake failure/);
 });
 
 test("a missing claude binary fails the run instead of crashing the server", async () => {
-  const { runner, trace } = setup({}, ["/no/such/claude-binary"]);
-  const run = await runner.start({ target: TARGET, contract, issue }).finished;
+  const { start, trace } = setup({}, ["/no/such/claude-binary"]);
+  const run = await started(await start()).finished;
   assert.equal(run.status, "failed");
   assert.match(run.error!, /could not start the agent/);
-  assert.deepEqual(trace.phases(run.id).map((p) => p.status), ["failed"]);
+  assert.deepEqual(trace.phases(run.id).map((p) => p.status), ["done", "failed"]);
 });
 
-test("only one run per target at a time", async () => {
-  const { runner } = setup({ FAKE_DELAY_MS: "20" });
-  const first = runner.start({ target: TARGET, contract, issue });
-  assert.throws(() => runner.start({ target: TARGET, contract, issue }), /already active on fixture/);
-  await first.finished;
-  await runner.start({ target: TARGET, contract, issue }).finished;
+test("preflight refuses a dirty tree and lists the files, untracked included", async () => {
+  const { path, start, trace, runner } = setup();
+  writeFileSync(join(path, "notes.txt"), "mine\n");
+  writeFileSync(join(path, ".scratch/alpha/issues/01-annotation-anchor.md"), "# changed\n\nStatus: ready-for-agent\n");
+  const r = await start();
+  assert.ok(!r.ok);
+  assert.match(r.reasons.join(" "), /2 uncommitted files; commit, stash or ignore them first/);
+  assert.deepEqual(r.dirty!.sort(), [".scratch/alpha/issues/01-annotation-anchor.md", "notes.txt"]);
+  assert.equal(r.run!.status, "failed");
+  assert.match(r.run!.error!, /^preflight:/);
+  assert.deepEqual(trace.phases(r.run!.id).map((p) => [p.name, p.status]), [["preflight", "failed"]]);
+  assert.ok(!runner.isActive("fixture"), "lock released after a refusal");
+});
+
+test("preflight refuses the wrong branch and an issue that stopped being pickable", async () => {
+  const { path, start } = setup();
+  gitOut(path, "checkout", "-q", "-b", "feature");
+  const wrongBranch = await start();
+  assert.ok(!wrongBranch.ok);
+  assert.match(wrongBranch.reasons.join(" "), /on branch "feature", the contract says "main"/);
+
+  gitOut(path, "checkout", "-q", "main");
+  // The board said pickable; the file on disk now says otherwise.
+  writeFileSync(join(path, ISSUE), "# First beta slice\n\nStatus: needs-info\n\nIndependent.\n");
+  gitOut(path, "-c", "user.name=t", "-c", "user.email=t@e.invalid", "commit", "-qam", "flip");
+  const stale = await start();
+  assert.ok(!stale.ok);
+  assert.match(stale.reasons.join(" "), /can't run any more \(needs-info/);
+});
+
+test("preflight refuses a folder that is not a git repository", async () => {
+  const { path, start } = setup();
+  gitOut(path, "init", "-q"); // still a repo; now break it
+  writeFileSync(join(path, ".git", "HEAD"), "garbage");
+  const r = await start();
+  assert.ok(!r.ok);
+  assert.match(r.reasons.join(" "), /not a usable git repository/);
+});
+
+test("two simultaneous starts on one target: exactly one runs", async () => {
+  const { start } = setup({ FAKE_DELAY_MS: "20" });
+  const [a, b] = await Promise.all([start(), start(".scratch/alpha/issues/01-annotation-anchor.md")]);
+  assert.equal([a, b].filter((r) => r.ok).length, 1);
+  const refused = [a, b].find((r) => !r.ok)!;
+  assert.ok(!refused.ok && /already active/.test(refused.reasons[0]!));
+  await (a.ok ? a : (b as Extract<StartResult, { ok: true }>)).finished;
+});
+
+test("stop: kills the agent and its children, stashes leftovers, keeps the agent's commits", async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), "factory-pid-")), "child.pid");
+  const { path, start, runner, trace } = setup({ FAKE_HANG: "1", FAKE_PID_FILE: pidFile });
+  const { run, finished } = started(await start());
+
+  for (let i = 0; i < 200 && !existsSync(pidFile); i++) await sleep(20);
+  const childPid = Number(readFileSync(pidFile, "utf8"));
+  assert.ok(pidAlive(childPid), "the agent's child is running before stop");
+
+  assert.ok(runner.stop(run.id));
+  const done = await finished;
+
+  assert.equal(done.status, "aborted");
+  assert.equal(done.stash, `factory/${run.id}`);
+  assert.deepEqual(done.commits.map((c) => c.replace(/^\w+ /, "")), ["feat: fake agent work"]);
+  assert.equal(gitOut(path, "status", "--porcelain"), "", "tree is clean");
+  assert.match(gitOut(path, "stash", "list"), new RegExp(`factory/${run.id}`));
+  assert.match(gitOut(path, "stash", "show", "--include-untracked", "--name-only", "stash@{0}"), /agent-wip\.txt/);
+  assert.ok(existsSync(join(path, "agent-committed.txt")), "committed work stays");
+  assert.deepEqual(trace.phases(run.id).map((p) => [p.name, p.status]), [["preflight", "done"], ["agent", "aborted"]]);
+
+  for (let i = 0; i < 50 && pidAlive(childPid); i++) await sleep(20);
+  assert.ok(!pidAlive(childPid), "no process from the run is still alive");
+  assert.ok(!runner.isActive("fixture"));
+  assert.equal(runner.stop(run.id), false, "stopping a finished run does nothing");
+});
+
+test("stop: an agent that ignores SIGTERM is killed after the grace period", async () => {
+  const pidFile = join(mkdtempSync(join(tmpdir(), "factory-pid-")), "child.pid");
+  const { start, runner } = setup({ FAKE_HANG: "1", FAKE_PID_FILE: pidFile, FAKE_IGNORE_TERM: "1" });
+  const { run, finished } = started(await start());
+  for (let i = 0; i < 200 && !existsSync(pidFile); i++) await sleep(20);
+  const t0 = Date.now();
+  runner.stop(run.id);
+  const done = await finished;
+  assert.equal(done.status, "aborted");
+  assert.ok(Date.now() - t0 >= 250, "waited for the grace period before SIGKILL");
 });

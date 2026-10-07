@@ -11,6 +11,7 @@ import {
 } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
+import { StopButton } from "./StopButton.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 /** One run, live while it runs and as history after: same view, same cursor reads. */
@@ -73,7 +74,7 @@ export function RunPage({
   const issue = plan?.issues.find((i) => i.path === run.issue);
   const ended = run.endedAt ? Date.parse(run.endedAt) : now;
   const tone = run.status === "running" ? "running" : run.status === "done" ? "ready" : "stop";
-  const statusText = run.status === "running" ? "Running" : run.status === "done" ? "Finished" : "Failed";
+  const statusText = { running: "Running", done: "Finished", failed: "Failed", aborted: "Stopped" }[run.status];
 
   return (
     <article className="run" aria-labelledby="run-title">
@@ -92,8 +93,11 @@ export function RunPage({
         <dl className="issue-facts">
           <div>
             <dt>Status</dt>
-            <dd role="status">
-              <Lamp tone={tone} /> {statusText}
+            <dd>
+              <span role="status" className="run-status">
+                <Lamp tone={tone} /> {statusText}
+              </span>
+              {run.status === "running" && <StopButton runId={run.id} />}
             </dd>
           </div>
           {run.error && (
@@ -112,6 +116,36 @@ export function RunPage({
               {fmtCost(run.costUsd ?? lastCost(events))} API-equivalent{run.turns !== null ? `, ${run.turns} turns` : ""}
             </dd>
           </div>
+          {run.headAtStart && (
+            <div>
+              <dt>Started at</dt>
+              <dd className="issue-path">{run.headAtStart.slice(0, 10)}</dd>
+            </div>
+          )}
+          {run.status !== "running" && run.headAtStart && (
+            <div>
+              <dt>Commits</dt>
+              <dd className="commits">
+                {run.commits.length === 0 ? (
+                  "None"
+                ) : (
+                  <ul>
+                    {run.commits.map((c) => (
+                      <li key={c}>{c}</li>
+                    ))}
+                  </ul>
+                )}
+              </dd>
+            </div>
+          )}
+          {run.stash && (
+            <div>
+              <dt>Stashed</dt>
+              <dd className="issue-path">
+                Uncommitted work is in the stash "{run.stash}". Restore it with git stash apply.
+              </dd>
+            </div>
+          )}
           <div>
             <dt>Session</dt>
             <dd className="issue-path">{run.sessionId}</dd>

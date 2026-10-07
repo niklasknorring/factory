@@ -15,7 +15,10 @@ export type AgentProcess = {
   /** stream-json lines as they arrive. Ends when the process closes stdout. */
   lines: AsyncIterable<string>;
   exited: Promise<Exit>;
-  stop(): void;
+  /** The agent's process (and process-group) id. */
+  pid: number | undefined;
+  /** SIGTERM to the whole process group, SIGKILL after `graceMs` if anything is still alive. */
+  stop(graceMs?: number): void;
 };
 
 /** Where an agent runs. Only `local` exists; a cloud executor must fit the same shape (issues 17–18). */
@@ -49,16 +52,24 @@ export function localExecutor(command: string[] = ["claude"]): Executor {
         child.on("close", (code, signal) => resolve({ code, signal, stderr }));
       });
 
+      const signalGroup = (sig: NodeJS.Signals) => {
+        if (child.pid === undefined) return;
+        try {
+          process.kill(-child.pid, sig);
+        } catch {
+          // Group already gone.
+        }
+      };
+
       return {
         lines: createInterface({ input: child.stdout, crlfDelay: Infinity }),
         exited,
-        stop() {
-          if (child.pid === undefined || child.exitCode !== null) return;
-          try {
-            process.kill(-child.pid, "SIGTERM");
-          } catch {
-            child.kill("SIGTERM");
-          }
+        pid: child.pid,
+        stop(graceMs = 5000) {
+          signalGroup("SIGTERM");
+          // Children (a dev server, a test run) may outlive the agent; the group kill gets them too.
+          const t = setTimeout(() => signalGroup("SIGKILL"), graceMs);
+          t.unref();
         },
       };
     },

@@ -1,8 +1,10 @@
 import { useState } from "react";
-import { post, type Run } from "./api.ts";
+import type { Run } from "./api.ts";
 import type { Place } from "./nav.ts";
 
-/** Starts a run of one issue and opens its live view. */
+type Refusal = { errors: string[]; dirty?: string[] };
+
+/** Starts a run of one issue and opens its live view; shows preflight's reasons when it refuses. */
 export function RunButton({
   target,
   issue,
@@ -14,19 +16,51 @@ export function RunButton({
   go: (p: Place) => void;
   compact?: boolean;
 }) {
-  const [state, setState] = useState<{ busy: boolean; error?: string }>({ busy: false });
+  const [busy, setBusy] = useState(false);
+  const [refusal, setRefusal] = useState<Refusal | null>(null);
+
   const start = async () => {
-    setState({ busy: true });
-    const r = await post<{ run: Run }>(`/api/targets/${encodeURIComponent(target)}/runs`, { issue });
-    if (r.state === "ready") go({ target, view: "board", issue: null, run: r.data.run.id });
-    else setState({ busy: false, error: r.state === "error" ? r.errors[0] : undefined });
+    setBusy(true);
+    setRefusal(null);
+    try {
+      const res = await fetch(`/api/targets/${encodeURIComponent(target)}/runs`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ issue }),
+      });
+      const body = (await res.json().catch(() => ({}))) as { run?: Run } & Partial<Refusal>;
+      if (res.ok && body.run) return go({ target, view: "board", issue: null, run: body.run.id });
+      setRefusal({ errors: body.errors?.length ? body.errors : [`The server answered ${res.status}.`], dirty: body.dirty });
+    } catch {
+      setRefusal({ errors: ["The factory server is not reachable."] });
+    } finally {
+      setBusy(false);
+    }
   };
+
   return (
     <span className={compact ? "run-button compact" : "run-button"}>
-      <button type="button" onClick={start} disabled={state.busy}>
-        {state.busy ? "Starting…" : compact ? "Run" : "Run this issue"}
+      <button type="button" onClick={start} disabled={busy}>
+        {busy ? "Checking…" : compact ? "Run" : "Run this issue"}
       </button>
-      {state.error && <span className="run-error" role="alert">{state.error}</span>}
+      {refusal && (
+        <span className="run-refusal" role="alert">
+          <strong>Not started.</strong>
+          {refusal.errors.map((e) => (
+            <span key={e}>{e}</span>
+          ))}
+          {refusal.dirty && refusal.dirty.length > 0 && (
+            <details>
+              <summary>{refusal.dirty.length === 1 ? "1 uncommitted file" : `${refusal.dirty.length} uncommitted files`}</summary>
+              <ul>
+                {refusal.dirty.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+              </ul>
+            </details>
+          )}
+        </span>
+      )}
     </span>
   );
 }
