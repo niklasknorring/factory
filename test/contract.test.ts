@@ -85,6 +85,8 @@ test("loop agent options become claude flags; bypassPermissions is refused", asy
     allowedTools: ["Bash(npm run *)", "Bash(git commit *)"],
     disallowedTools: ["Bash(git push *)"],
     settingSources: ["project", "local"],
+    model: "sonnet",
+    effort: "medium",
   });
   const r = parseContract(JSON.stringify(c));
   assert.ok(r.ok, r.ok ? "" : r.errors.join("; "));
@@ -94,12 +96,16 @@ test("loop agent options become claude flags; bypassPermissions is refused", asy
     "--allowedTools", "Bash(npm run *)", "Bash(git commit *)",
     "--disallowedTools", "Bash(git push *)",
     "--setting-sources", "project,local",
+    "--model", "sonnet",
+    "--effort", "medium",
   ]);
 
   const bad = base();
-  Object.assign(bad.loops.issue, { permissionMode: "bypassPermissions", settingSources: ["everything"] });
+  Object.assign(bad.loops.issue, { permissionMode: "bypassPermissions", settingSources: ["everything"], model: "", effort: "turbo" });
   const e = errorsOf(bad);
   assert.ok(e.some((m) => /permissionMode must be one of .* \(bypassPermissions is not allowed\)/.test(m)));
   assert.ok(e.some((m) => /settingSources: "everything"/.test(m)));
+  assert.ok(e.some((m) => /model must be a non-empty string/.test(m)));
+  assert.ok(e.some((m) => /effort must be one of/.test(m)));
   assert.deepEqual(agentFlags(parseContract(FIXTURE).ok ? (parseContract(FIXTURE) as any).contract.loops.issue : null), []);
 });

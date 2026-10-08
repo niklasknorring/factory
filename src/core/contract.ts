@@ -18,10 +18,15 @@ export type LoopSpec = {
   disallowedTools?: string[];
   /** Passed to `--setting-sources`; ["project", "local"] keeps the owner's user-level hooks and plugins out. */
   settingSources?: string[];
+  /** Passed to `--model`, e.g. "sonnet" or a full model id. Unset: the CLI's default model. */
+  model?: string;
+  /** Passed to `--effort`. Unset: the CLI's default effort. */
+  effort?: string;
 };
 
 const PERMISSION_MODES = ["acceptEdits", "auto", "default", "dontAsk", "manual", "plan"];
 const SETTING_SOURCES = ["user", "project", "local"];
+const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
@@ -172,6 +177,14 @@ export function parseContract(text: string): ContractResult {
       for (const src of sources) {
         if (!SETTING_SOURCES.includes(src)) errors.push(`${at}.settingSources: "${src}" is not one of ${SETTING_SOURCES.join(", ")}`);
       }
+      const model = l.model;
+      if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
+        errors.push(`${at}.model must be a non-empty string`);
+      }
+      const effort = l.effort;
+      if (effort !== undefined && (typeof effort !== "string" || !EFFORTS.includes(effort))) {
+        errors.push(`${at}.effort must be one of ${EFFORTS.join(", ")}`);
+      }
       loops[name] = {
         command,
         gate: str(l.gate, `${at}.gate`),
@@ -182,6 +195,8 @@ export function parseContract(text: string): ContractResult {
         ...(l.allowedTools !== undefined ? { allowedTools: allowed } : {}),
         ...(l.disallowedTools !== undefined ? { disallowedTools: disallowed } : {}),
         ...(l.settingSources !== undefined ? { settingSources: sources } : {}),
+        ...(typeof model === "string" ? { model } : {}),
+        ...(typeof effort === "string" ? { effort } : {}),
       };
     }
   }
@@ -232,6 +247,8 @@ export function agentFlags(loop: LoopSpec): string[] {
   if (loop.allowedTools?.length) f.push("--allowedTools", ...loop.allowedTools);
   if (loop.disallowedTools?.length) f.push("--disallowedTools", ...loop.disallowedTools);
   if (loop.settingSources?.length) f.push("--setting-sources", loop.settingSources.join(","));
+  if (loop.model) f.push("--model", loop.model);
+  if (loop.effort) f.push("--effort", loop.effort);
   return f;
 }
 

@@ -61,6 +61,10 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   `settingSources` (`--setting-sources`). `["project", "local"]` keeps your
   user-level hooks and plugins out of runs: in a test it dropped plugins from
   9 to 3 and the start-up cost of a trivial run from $0.33 to $0.06.
+- Per loop, for the model: `model` (`--model`, e.g. `"sonnet"`) and `effort`
+  (`--effort`: `low`, `medium`, `high`, `xhigh`, `max`). Unset, the CLI's
+  defaults apply. Each turn re-reads the whole context, so a run's cost is
+  roughly turns × context × model price: the model choice multiplies all of it.
   Read-only commands (`git log`, `ls`…) are allowed by Claude Code anyway.
 - An issue runs when its status is pickable and every dependency is `done`.
   Order: `Independent.` issues first, then the lowest number.
