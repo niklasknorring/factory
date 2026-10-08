@@ -2,10 +2,14 @@ import { execFile } from "node:child_process";
 
 export type GitResult = { ok: true; out: string } | { ok: false; error: string };
 
-/** Run git in `cwd`. Never throws: callers turn failures into reasons a person can read. */
-export function git(cwd: string, args: string[]): Promise<GitResult> {
+/**
+ * Run git in `cwd`. Never throws: callers turn failures into reasons a person can read.
+ * `timeoutMs` is for network steps; git never prompts for credentials here, it fails instead.
+ */
+export function git(cwd: string, args: string[], o: { timeoutMs?: number } = {}): Promise<GitResult> {
   return new Promise((resolve) => {
-    execFile("git", args, { cwd, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_EDITOR: "true" };
+    execFile("git", args, { cwd, env, maxBuffer: 10 * 1024 * 1024, timeout: o.timeoutMs ?? 0 }, (err, stdout, stderr) => {
       if (err) resolve({ ok: false, error: (stderr || err.message).trim() });
       else resolve({ ok: true, out: stdout });
     });

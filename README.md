@@ -130,5 +130,30 @@ The **New issue** tab adds to a target's backlog without leaving the factory.
   segment, and the status line must read back with `status.pattern`.
 - Nothing is written while a run is active on the target.
 
+## Pushing
+
+A target can let the factory push its branch:
+
+```json
+"push": { "remote": "origin", "gate": "npm run gate" }
+```
+
+Its **Push** tab shows the local commits the remote doesn't have, the
+remote's commits this branch doesn't have yet, and any uncommitted files.
+**Commit these** commits the files you tick, with your own message.
+**Push** takes two clicks. It refuses during a run, off the contract's
+branch, with uncommitted files, or when HEAD moved since you looked. Then:
+
+1. Fetch.
+2. If the remote moved, rebase onto it. A conflict aborts the rebase and
+   leaves the tree as it was.
+3. Run `push.gate`, if set, on exactly what will be pushed.
+4. `git push <remote> HEAD:<branch>`.
+
+Pushes are never forced. Runs and backlog writes wait while a push runs.
+Git uses your own credentials and never prompts (`GIT_TERMINAL_PROMPT=0`),
+so a missing login fails with git's message. Agents still can't push: that
+stays in each target's `disallowedTools`.
+
 Some designs (envelope + gates, SQLite trace, in-session correction) are
 derived from [Super Simple Software Factory](https://github.com/disler/super-simple-software-factory) (MIT).

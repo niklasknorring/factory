@@ -13,6 +13,7 @@ import { lineDiff, type DiffLine } from "../core/line-diff.ts";
 import { withoutProposal } from "../core/triage-proposal.ts";
 import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService } from "../driver/chat.ts";
 import { slugOf } from "../core/new-issue.ts";
+import { commitFiles, fetchRemote, pushBranch, pushState, type PushResult, type PushState } from "../driver/push.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
 import type { FactoryConfig } from "./config.ts";
@@ -29,6 +30,10 @@ export type TargetView = {
   /** Absent when the folder itself is not reachable. */
   contract?: ContractView;
   activeRun?: { id: string; issue: string };
+  /** The contract opts in to pushing from the factory. */
+  pushable?: boolean;
+  /** A push is in progress. */
+  pushing?: boolean;
 };
 
 export type RunView = { run: Run; phases: Phase[]; gates: StoredGate[]; live: LiveState | null };
@@ -77,6 +82,9 @@ export type IntakeInfo = {
 /** A new issue written from the UI, and the run started on it when one was asked for. */
 export type CreatedView = { commit: string; files: string[]; run?: { id: string }; runRefused?: string[] };
 
+/** The Push tab: where the branch stands, and the last push from this server, if any. */
+export type PushView = PushState & { pushing: boolean; last: PushResult | null };
+
 export type IssueDetail = {
   issue: PlannedIssue;
   markdown: string;
@@ -94,6 +102,11 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
+  // A push owns the working tree while it fetches, rebases and gates; nothing else may write then.
+  const pushing = new Set<string>();
+  const lastPush = new Map<string, PushResult>();
+  const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name);
+
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   // Read on every request: the contract lives in another repo and may change at any time.
@@ -105,7 +118,15 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
         const s = loadContract(t.path);
         const contract: ContractView = s.state === "invalid" ? { state: "invalid", errors: s.errors } : { state: s.state };
         const active = trace?.activeRun(t.name);
-        return { name: t.name, path: t.path, reachable, contract, ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}) };
+        return {
+          name: t.name,
+          path: t.path,
+          reachable,
+          contract,
+          ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}),
+          ...(s.state === "valid" && s.contract.push ? { pushable: true } : {}),
+          ...(pushing.has(t.name) ? { pushing: true } : {}),
+        };
       }),
     ),
   );
@@ -139,6 +160,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     const issue = b.plan.issues.find((i) => i.path === body.issue);
     if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
     if (issue.pick.state !== "pickable") return c.json({ errors: [`${issue.path} can't run now (${issue.pick.state})`] }, 409);
+    if (pushing.has(b.target.name)) return c.json({ errors: ["a push is in progress on this target; run when it is over"] }, 409);
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
     const started = await runner.start({ target: b.target, contract: contract.contract, issue });
@@ -165,7 +187,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
       return c.json({ errors: ['send {"pattern": "Bash(npm run *)", "loop": "issue"}'] }, 400);
     }
     // A run owns the working tree while it runs; don't commit under it.
-    if (runner?.isActive(target.name)) return c.json({ errors: ["a run is active on this target; allow it when the run is over"] }, 409);
+    if (busy(target.name)) return c.json({ errors: ["a run is active on this target; allow it when the run is over"] }, 409);
     const r = await allowTool(target.path, body.loop, body.pattern.trim());
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
   });
@@ -196,7 +218,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     const b = backlogOf(c.req.param("name"));
     if (!b.ok) return c.json({ errors: b.errors }, b.status);
     if (!b.plan.inbox.includes(body.issue)) return c.json({ errors: [`${body.issue} is not waiting on an answer`] }, 409);
-    if (runner?.isActive(b.target.name)) return c.json({ errors: ["a run is active on this target; answer when it is over"] }, 409);
+    if (busy(b.target.name)) return c.json({ errors: ["a run is active on this target; answer when it is over"] }, 409);
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return c.json({ errors: ["the contract is invalid"] }, 409);
     const requeue = body.requeue !== false;
@@ -226,7 +248,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     if (!b.ok) return c.json({ errors: b.errors }, b.status);
     const issue = b.plan.issues.find((i) => i.path === body.issue);
     if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
-    if (runner?.isActive(b.target.name)) return c.json({ errors: ["a run is active on this target; change issues when it is over"] }, 409);
+    if (busy(b.target.name)) return c.json({ errors: ["a run is active on this target; change issues when it is over"] }, 409);
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return c.json({ errors: ["the contract is invalid"] }, 409);
     if (status && !knownStatuses(contract.contract).includes(status)) {
@@ -295,7 +317,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     if (typeof body?.message !== "number") return c.json({ errors: ['send {"issue": "<path>", "message": <reply id>}'] }, 400);
     const t = chatTarget(c.req.param("name"), body.issue);
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    if (runner?.isActive(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
+    if (busy(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
     if (t.chat.service.isActive(t.target.name, t.issue)) return c.json({ errors: ["the agent is still answering; apply when it is done"] }, 409);
     const r = await t.chat.service.apply(t.target, t.contract, t.issue, body.message);
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
@@ -316,6 +338,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
   /** After new issues are committed: start a run on the first that can run, if asked. */
   const runFirst = async (name: string, files: string[]): Promise<Pick<CreatedView, "run" | "runRefused">> => {
     if (!runner) return { runRefused: ["this server was started without a runner"] };
+    if (pushing.has(name)) return { runRefused: ["a push is in progress on this target"] };
     const b = backlogOf(name);
     if (!b.ok) return { runRefused: b.errors };
     const issue = files.map((f) => b.plan.issues.find((i) => i.path === f)).find((i) => i?.pick.state === "pickable");
@@ -398,7 +421,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     if (body.feature !== undefined && typeof body.feature !== "string") return c.json({ errors: ["feature must be a folder name"] }, 400);
     const t = intakeTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    if (runner?.isActive(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
+    if (busy(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
     if (t.chat.service.isActive(t.target.name, intakeKey(draft))) return c.json({ errors: ["the agent is still answering; apply when it is done"] }, 409);
     const r = await t.chat.service.applyIntake(t.target, t.contract, draft, body.message, (body.feature as string | undefined)?.trim() || undefined);
     if (!r.ok) return c.json({ errors: [r.error] }, 409);
@@ -417,13 +440,75 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     if (!knownStatuses(t.contract).includes(body.status)) return c.json({ errors: [`"${body.status}" is not a status the contract knows`] }, 400);
     const slug = slugOf(title);
     if (!slug) return c.json({ errors: ["the title needs at least one letter or digit for the file name"] }, 400);
-    if (runner?.isActive(t.target.name)) return c.json({ errors: ["a run is active on this target; add issues when it is over"] }, 409);
+    if (busy(t.target.name)) return c.json({ errors: ["a run is active on this target; add issues when it is over"] }, 409);
     const p = planInFolder(t.target.path, t.contract, body.feature.trim(), [{ slug, title, status: body.status, body: body.body }], today());
     if (!p.ok) return c.json({ errors: [p.error] }, 400);
     const r = await commitNewFiles(t.target.path, t.contract, p.plan.files);
     if (!r.ok) return c.json({ errors: [r.error] }, 409);
     const started = body.run === true ? await runFirst(t.target.name, r.files) : {};
     return c.json({ commit: r.commit, files: r.files, ...started } satisfies CreatedView, 201);
+  });
+
+  // Push: the contract opts in with `push`. Never forced; see driver/push.ts.
+  const pushTarget = (name: string) => {
+    const target = config.targets.find((t) => t.name === name);
+    if (!target) return { ok: false as const, status: 404 as const, errors: [`no target named "${name}"`] };
+    if (!existsSync(target.path)) return { ok: false as const, status: 409 as const, errors: [`folder not found: ${target.path}`] };
+    const s = loadContract(target.path);
+    if (s.state !== "valid") return { ok: false as const, status: 409 as const, errors: ["the contract is missing or invalid"] };
+    const push = s.contract.push;
+    if (!push) return { ok: false as const, status: 404 as const, errors: [`${name}'s factory.config.json has no "push" section, so the factory doesn't push it`] };
+    return { ok: true as const, target, contract: { ...s.contract, push } };
+  };
+
+  // ?fetch=1 asks the remote first (network); without it the answer is local and instant.
+  app.get("/api/targets/:name/push", async (c) => {
+    const t = pushTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const fetchError = c.req.query("fetch") && !pushing.has(t.target.name) ? await fetchRemote(t.target.path, t.contract.push, t.contract.branch) : null;
+    const state = await pushState(t.target.path, t.contract, fetchError);
+    return c.json({ ...state, pushing: pushing.has(t.target.name), last: lastPush.get(t.target.name) ?? null } satisfies PushView);
+  });
+
+  app.post("/api/targets/:name/push/commit", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { files?: unknown; message?: unknown } | null;
+    const files = Array.isArray(body?.files) && body.files.every((f) => typeof f === "string") ? (body.files as string[]) : null;
+    if (!files || typeof body?.message !== "string" || !body.message.trim()) {
+      return c.json({ errors: ['send {"files": ["<path>", ...], "message": "<commit message>"}'] }, 400);
+    }
+    const t = pushTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    if (busy(t.target.name)) return c.json({ errors: ["a run or a push is active on this target; commit when it is over"] }, 409);
+    const r = await commitFiles(t.target.path, files, body.message.trim());
+    return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
+  });
+
+  app.post("/api/targets/:name/push", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { head?: unknown } | null;
+    if (typeof body?.head !== "string") return c.json({ errors: ['send {"head": "<the commit you saw>"}'] }, 400);
+    const t = pushTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const name = t.target.name;
+    if (busy(name)) return c.json({ errors: ["a run or a push is active on this target; push when it is over"] }, 409);
+    const s = await pushState(t.target.path, t.contract);
+    const reasons = [
+      ...(s.onBranch ? [] : [`the target is not on ${t.contract.branch}`]),
+      ...(s.dirty.length ? [`${s.dirty.length} uncommitted file(s); commit or discard them first`] : []),
+      ...(s.head !== body.head ? ["new commits arrived since you looked; review them and push again"] : []),
+    ];
+    if (reasons.length) return c.json({ errors: reasons }, 409);
+    pushing.add(name);
+    bus?.publish({ type: "targets-changed" });
+    try {
+      const gateMs = (t.contract.loops.issue?.timeoutSeconds ?? 1800) * 1000;
+      const r = await pushBranch(t.target.path, t.contract, { gateTimeoutMs: gateMs });
+      lastPush.set(name, r);
+      return c.json(r, r.ok ? 200 : 409);
+    } finally {
+      pushing.delete(name);
+      bus?.publish({ type: "targets-changed" });
+      bus?.publish({ type: "backlog-changed", target: name });
+    }
   });
 
   app.post("/api/runs/:id/stop", (c) => {

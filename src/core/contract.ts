@@ -47,6 +47,8 @@ export type TargetContract = {
   loops: Record<string, LoopSpec>;
   branch: string;
   backlogCommitPrefix: string;
+  /** Opt-in: the factory may push `branch` to this remote, after `gate` passes when set. */
+  push?: { remote: string; gate?: string };
 };
 
 export type ContractResult = { ok: true; contract: TargetContract } | { ok: false; errors: string[] };
@@ -187,10 +189,20 @@ export function parseContract(text: string): ContractResult {
   const branch = str(raw.branch, "branch");
   const backlogCommitPrefix = str(raw.backlogCommitPrefix, "backlogCommitPrefix");
 
+  let push: TargetContract["push"];
+  if (raw.push !== undefined) {
+    const p = isObject(raw.push) ? raw.push : (errors.push("push must be an object"), {} as Record<string, unknown>);
+    const remote = str(p.remote, "push.remote");
+    // A remote name, never an option or a URL with credentials in it.
+    if (remote && !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(remote)) errors.push("push.remote must be a remote name, e.g. origin");
+    const gate = p.gate === undefined ? undefined : str(p.gate, "push.gate");
+    push = { remote, ...(gate ? { gate } : {}) };
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
-    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, branch, backlogCommitPrefix },
+    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, branch, backlogCommitPrefix, ...(push ? { push } : {}) },
   };
 }
 

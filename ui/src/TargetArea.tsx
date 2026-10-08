@@ -8,6 +8,8 @@ import { Inbox } from "./Inbox.tsx";
 import { RunHistory } from "./RunHistory.tsx";
 import { RunPage } from "./RunPage.tsx";
 import { NewIssuePage } from "./NewIssuePage.tsx";
+import { PushPage } from "./PushPage.tsx";
+import type { PushView } from "./api.ts";
 import { linkTo, type Place } from "./nav.ts";
 
 /** The selected target's area: tabs, then the board, your queue, or one issue. */
@@ -30,6 +32,8 @@ export function TargetArea({
   chatSignal: number;
 }) {
   const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
+  // Commits the remote doesn't have, for the Push tab's count. Local git only; the page itself asks the remote.
+  const [toPush, setToPush] = useState<number | null>(null);
   const ready = !!target?.reachable && target.contract?.state === "valid";
 
   // A new target shows "Reading…"; a refresh of the same target swaps data in place, without a flash.
@@ -47,6 +51,15 @@ export function TargetArea({
     };
   }, [target?.name, ready, version]);
 
+  useEffect(() => {
+    if (!target?.pushable) return setToPush(null);
+    let live = true;
+    load<PushView>(`/api/targets/${encodeURIComponent(target.name)}/push`).then((p) => live && setToPush(p.state === "ready" ? p.data.ahead.length : null));
+    return () => {
+      live = false;
+    };
+  }, [target?.name, target?.pushable, target?.pushing, version, runSignal]);
+
   if (!target) {
     return (
       <main className="main">
@@ -58,8 +71,8 @@ export function TargetArea({
   const queueCount = plan.state === "ready" ? plan.data.yourQueue.length : null;
   const inboxCount = plan.state === "ready" ? plan.data.inbox.length : null;
   const at = (view: Place["view"]): Place => ({ target: target.name, view, issue: null });
-  // Run buttons show only when nothing is running on this target.
-  const canRun = !target.activeRun;
+  // Run buttons show only when nothing is running or pushing on this target.
+  const canRun = !target.activeRun && !target.pushing;
 
   return (
     <main className="main" aria-labelledby="target-title">
@@ -84,6 +97,11 @@ export function TargetArea({
             <a {...linkTo(at("new"), go)} aria-current={place.view === "new" && !place.issue ? "page" : undefined}>
               New issue
             </a>
+            {target.pushable && (
+              <a {...linkTo(at("push"), go)} aria-current={place.view === "push" && !place.issue ? "page" : undefined}>
+                Push{toPush !== null && <span className="tab-count">{toPush}</span>}
+              </a>
+            )}
           </nav>
         )}
       </header>
@@ -114,6 +132,8 @@ export function TargetArea({
           runSignal={runSignal}
           chatSignal={chatSignal}
         />
+      ) : place.view === "push" ? (
+        <PushPage target={target.name} signal={version + runSignal} canPush={canRun} />
       ) : place.view === "new" ? (
         <NewIssuePage target={target.name} place={place} go={go} signal={chatSignal} version={version} canRun={canRun} />
       ) : place.view === "runs" ? (
