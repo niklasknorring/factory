@@ -129,6 +129,7 @@ export function TargetArea({
           go={go}
           version={version}
           canRun={canRun}
+          activeRun={target.activeRun ?? null}
           runSignal={runSignal}
           chatSignal={chatSignal}
         />
@@ -143,7 +144,7 @@ export function TargetArea({
       ) : place.view === "queue" ? (
         <Queue target={target.name} plan={plan.data} go={go} />
       ) : (
-        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} />
+        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} running={target.activeRun?.issue ?? null} />
       )}
     </main>
   );

@@ -1,13 +1,27 @@
-import { fmtList, fmtNumber, statusLabel, type BacklogPlan, type PlannedIssue } from "./api.ts";
+import { fmtList, fmtNumber, statusLabel, waitingOrder, type BacklogPlan, type PlannedIssue } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { linkTo, type Place } from "./nav.ts";
 import { RunButton } from "./RunButton.tsx";
 
 type Go = (p: Place) => void;
 
-export function Board({ target, plan, go, canRun }: { target: string; plan: BacklogPlan; go: Go; canRun: boolean }) {
+export function Board({
+  target,
+  plan,
+  go,
+  canRun,
+  running,
+}: {
+  target: string;
+  plan: BacklogPlan;
+  go: Go;
+  canRun: boolean;
+  /** The issue a run is working on now, if any. */
+  running: string | null;
+}) {
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
-  const next = plan.pickOrder.slice(0, 5).map((p) => byPath.get(p)!);
+  const order = waitingOrder(plan, running);
+  const next = order.slice(0, 5).map((p) => byPath.get(p)!);
   const open = (i: PlannedIssue) => linkTo({ target, view: "board", issue: i.path }, go);
 
   return (
@@ -53,7 +67,8 @@ export function Board({ target, plan, go, canRun }: { target: string; plan: Back
                     <Card
                       key={i.path}
                       issue={i}
-                      next={i.path === plan.pickOrder[0]}
+                      next={i.path === order[0]}
+                      running={i.path === running}
                       link={open(i)}
                       run={canRun && i.pick.state === "pickable" ? <RunButton target={target} issue={i.path} go={go} compact /> : null}
                     />
@@ -71,11 +86,13 @@ export function Board({ target, plan, go, canRun }: { target: string; plan: Back
 function Card({
   issue,
   next,
+  running,
   link,
   run,
 }: {
   issue: PlannedIssue;
   next: boolean;
+  running: boolean;
   link: ReturnType<typeof linkTo>;
   run: React.ReactNode;
 }) {
@@ -83,15 +100,16 @@ function Card({
   return (
     <li className="card">
       <div className="card-title">
-        <Lamp tone={issue.tone} />
+        <Lamp tone={running ? "running" : issue.tone} />
         <span className="issue-number">{fmtNumber(issue)}</span>
         {/* The link stretches over the whole card (see .card-link::after). */}
         <a className="card-link" {...link}>
           {issue.title}
         </a>
       </div>
-      {(next || run || pick.state === "blocked" || issue.statusDate || (!issue.hasAcceptance && issue.tone === "ready")) && (
+      {(next || running || run || pick.state === "blocked" || issue.statusDate || (!issue.hasAcceptance && issue.tone === "ready")) && (
         <p className="card-meta">
+          {running && <span className="tag-running">Running now</span>}
           {next && <span className="tag-next">Runs next</span>}
           {pick.state === "blocked" && pick.waitingOn.length > 0 && <span>Blocked by {fmtList(pick.waitingOn)}</span>}
           {pick.state === "blocked" && pick.missing.length > 0 && (

@@ -385,6 +385,11 @@ a {
   font-weight: 600;
 }
 
+.tag-running {
+  color: var(--ink);
+  font-weight: 600;
+}
+
 .warn {
   color: var(--lamp-stop);
 }

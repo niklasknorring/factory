@@ -7,6 +7,7 @@ import {
   load,
   pickSentence,
   statusLabel,
+  waitingOrder,
   type BacklogPlan,
   type IssueDetail,
   type Load,
@@ -27,6 +28,7 @@ export function IssuePage({
   go,
   version,
   canRun,
+  activeRun,
   runSignal,
   chatSignal,
 }: {
@@ -37,6 +39,8 @@ export function IssuePage({
   go: (p: Place) => void;
   version: number;
   canRun: boolean;
+  /** The target's active run, if any; it may be this issue's. */
+  activeRun: { id: string; issue: string } | null;
   runSignal: number;
   chatSignal: number;
 }) {
@@ -114,8 +118,16 @@ export function IssuePage({
             <div>
               <dt>Can it run?</dt>
               <dd className="can-run">
-                {pickSentence(issue, plan.pickOrder[0] === issue.path)}
+                {activeRun?.issue === issue.path ? (
+                  <>
+                    <Lamp tone="running" /> Running now.{" "}
+                    <a {...linkTo({ ...back, issue: issue.path, run: activeRun.id }, go)}>Open the run</a>
+                  </>
+                ) : (
+                  pickSentence(issue, waitingOrder(plan, activeRun?.issue)[0] === issue.path)
+                )}
                 {issue.pick.state === "pickable" &&
+                  activeRun?.issue !== issue.path &&
                   (canRun ? (
                     <RunButton target={target} issue={issue.path} go={go} />
                   ) : (

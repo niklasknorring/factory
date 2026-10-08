@@ -61,6 +61,14 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export const fmtNumber = (i: { number: number | null }) => (i.number === null ? "—" : pad(i.number));
 export const fmtList = (ns: number[]) => ns.map(pad).join(", ");
 
+/**
+ * The issues that will run, in order, leaving out the one a run is working on now: it is still
+ * "ready" on disk until the run marks it done, but it isn't next.
+ */
+export function waitingOrder(plan: Pick<BacklogPlan, "pickOrder">, runningIssue: string | null | undefined): string[] {
+  return plan.pickOrder.filter((p) => p !== runningIssue);
+}
+
 /** One plain sentence on whether an issue can run, and if not, why. */
 export function pickSentence(i: PlannedIssue, runsNext: boolean): string {
   const p = i.pick;
