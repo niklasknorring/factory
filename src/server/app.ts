@@ -11,7 +11,9 @@ import { editIssue } from "../driver/issue-edit.ts";
 import { lastComment } from "../core/issue-writer.ts";
 import { lineDiff, type DiffLine } from "../core/line-diff.ts";
 import { withoutProposal } from "../core/triage-proposal.ts";
-import { previewOf, type ChatLive, type ChatService } from "../driver/chat.ts";
+import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService } from "../driver/chat.ts";
+import { slugOf } from "../core/new-issue.ts";
+import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
 import type { FactoryConfig } from "./config.ts";
 import { knownStatuses, loadContract } from "../core/contract.ts";
@@ -51,12 +53,29 @@ export type AppDeps = {
 
 /** A reply's proposal as the page shows it: what Apply would change now, or why it can't. */
 export type ProposalView =
-  | { state: "ready"; diff: DiffLine[]; newFiles: { path: string; text: string }[] }
+  /** `feature` is set on intake proposals: the folder the new issues go to. */
+  | { state: "ready"; diff: DiffLine[]; newFiles: { path: string; text: string }[]; feature?: string; runnable?: boolean }
   | { state: "applied"; commit: string }
   | { state: "blocked"; reason: string };
 
 export type ChatMessageView = ChatMessage & { prose: string; proposal: ProposalView | null };
 export type ChatView = { messages: ChatMessageView[]; live: ChatLive | null };
+
+export type IntakeDraft = { id: string; firstText: string; at: string; appliedCommit: string | null };
+
+/** What the New issue page needs: open drafts, and the contract's vocabulary for the form. */
+export type IntakeInfo = {
+  drafts: IntakeDraft[];
+  statuses: string[];
+  pickable: string[];
+  /** Existing feature folders, for the folder field. */
+  features: string[];
+  /** A starting body for the form, in the contract's headings. */
+  template: string;
+};
+
+/** A new issue written from the UI, and the run started on it when one was asked for. */
+export type CreatedView = { commit: string; files: string[]; run?: { id: string }; runRefused?: string[] };
 
 export type IssueDetail = {
   issue: PlannedIssue;
@@ -280,6 +299,131 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     if (t.chat.service.isActive(t.target.name, t.issue)) return c.json({ errors: ["the agent is still answering; apply when it is done"] }, 409);
     const r = await t.chat.service.apply(t.target, t.contract, t.issue, body.message);
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
+  });
+
+  // New issues from the UI: an intake chat per draft, and the quick form. Both write only new
+  // files, commit only them, and can start a run on the first new issue that can run.
+  const intakeTarget = (name: string) => {
+    if (!chat) return { ok: false as const, status: 503 as const, errors: ["this server was started without the triage chat"] };
+    const b = backlogOf(name);
+    if (!b.ok) return b;
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return { ok: false as const, status: 409 as const, errors: ["the contract is invalid"] };
+    return { ok: true as const, target: b.target, plan: b.plan, contract: contract.contract, chat };
+  };
+  const draftOf = (v: unknown) => (typeof v === "string" && /^[a-z0-9-]{8,64}$/.test(v) ? v : null);
+
+  /** After new issues are committed: start a run on the first that can run, if asked. */
+  const runFirst = async (name: string, files: string[]): Promise<Pick<CreatedView, "run" | "runRefused">> => {
+    if (!runner) return { runRefused: ["this server was started without a runner"] };
+    const b = backlogOf(name);
+    if (!b.ok) return { runRefused: b.errors };
+    const issue = files.map((f) => b.plan.issues.find((i) => i.path === f)).find((i) => i?.pick.state === "pickable");
+    if (!issue) return { runRefused: ["none of the new issues can run yet (check their status and dependencies)"] };
+    const contract = loadContract(b.target.path);
+    if (contract.state !== "valid") return { runRefused: ["the contract is invalid"] };
+    const started = await runner.start({ target: b.target, contract: contract.contract, issue });
+    return started.ok ? { run: { id: started.run.id } } : { runRefused: started.reasons };
+  };
+
+  app.get("/api/targets/:name/intake/info", (c) => {
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const prefix = intakeKey("");
+    const drafts = t.chat.store
+      .drafts(t.target.name, prefix)
+      .map((d): IntakeDraft => ({ id: d.key.slice(prefix.length), firstText: d.firstText, at: d.at, appliedCommit: d.appliedCommit }));
+    return c.json({
+      drafts,
+      statuses: knownStatuses(t.contract),
+      pickable: t.contract.status.pickable,
+      features: [...new Set(t.plan.issues.map((i) => i.feature).filter((f): f is string => !!f))],
+      template: `## What\n\n\n\n${t.contract.acceptance}\n\n- \n\n${t.contract.comments}\n`,
+    } satisfies IntakeInfo);
+  });
+
+  app.get("/api/targets/:name/intake", (c) => {
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const draft = draftOf(c.req.query("draft"));
+    if (!draft) return c.json({ errors: ["send ?draft=<id>"] }, 400);
+    const k = intakeKey(draft);
+    const messages = t.chat.store.messages(t.target.name, k).map((m): ChatMessageView => {
+      if (m.role !== "agent") return { ...m, prose: m.text, proposal: null };
+      const prose = withoutProposal(m.text);
+      if (m.appliedCommit) return { ...m, prose, proposal: { state: "applied", commit: m.appliedCommit } };
+      const p = intakePreviewOf(t.target.path, t.contract, m, today());
+      if (p.ok) {
+        const runnable = p.plan.files.some((f) => t.contract.status.pickable.includes(t.contract.status.pattern.exec(f.text)?.[1] ?? ""));
+        return { ...m, prose, proposal: { state: "ready", diff: [], newFiles: p.plan.files, feature: p.feature, runnable } };
+      }
+      return { ...m, prose, proposal: p.error === "this reply has no proposal" ? null : { state: "blocked", reason: p.error } };
+    });
+    return c.json({ messages, live: t.chat.service.live(t.target.name, k) } satisfies ChatView);
+  });
+
+  app.post("/api/targets/:name/intake", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; text?: unknown } | null;
+    if (typeof body?.text !== "string" || !body.text.trim()) return c.json({ errors: ['send {"text": "<message>", "draft": "<id, after the first>"}'] }, 400);
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const draft = body.draft === undefined ? randomUUID() : draftOf(body.draft);
+    if (!draft) return c.json({ errors: ["that is not a draft id"] }, 400);
+    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, body.text.trim());
+    return r.ok ? c.json({ draft }, 202) : c.json({ errors: [r.error] }, 409);
+  });
+
+  app.post("/api/targets/:name/intake/stop", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown } | null;
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const draft = draftOf(body?.draft);
+    if (!draft) return c.json({ errors: ['send {"draft": "<id>"}'] }, 400);
+    return t.chat.service.stop(t.target.name, intakeKey(draft)) ? c.json({ stopping: true }, 202) : c.json({ errors: ["the agent is not answering"] }, 409);
+  });
+
+  app.post("/api/targets/:name/intake/discard", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown } | null;
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const draft = draftOf(body?.draft);
+    if (!draft) return c.json({ errors: ['send {"draft": "<id>"}'] }, 400);
+    return t.chat.service.forgetIntake(t.target.name, draft) ? c.json({ discarded: true }) : c.json({ errors: ["the agent is still answering; stop it first"] }, 409);
+  });
+
+  app.post("/api/targets/:name/intake/apply", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; message?: unknown; feature?: unknown; run?: unknown } | null;
+    const draft = draftOf(body?.draft);
+    if (!draft || typeof body?.message !== "number") return c.json({ errors: ['send {"draft": "<id>", "message": <reply id>, "feature": "<folder>", "run": true}'] }, 400);
+    if (body.feature !== undefined && typeof body.feature !== "string") return c.json({ errors: ["feature must be a folder name"] }, 400);
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    if (runner?.isActive(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
+    if (t.chat.service.isActive(t.target.name, intakeKey(draft))) return c.json({ errors: ["the agent is still answering; apply when it is done"] }, 409);
+    const r = await t.chat.service.applyIntake(t.target, t.contract, draft, body.message, (body.feature as string | undefined)?.trim() || undefined);
+    if (!r.ok) return c.json({ errors: [r.error] }, 409);
+    const started = body.run === true ? await runFirst(t.target.name, r.files) : {};
+    return c.json({ commit: r.commit, files: r.files, ...started } satisfies CreatedView);
+  });
+
+  app.post("/api/targets/:name/issues", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { feature?: unknown; title?: unknown; status?: unknown; body?: unknown; run?: unknown } | null;
+    const title = typeof body?.title === "string" ? body.title.trim() : "";
+    if (typeof body?.feature !== "string" || !title || title.includes("\n") || typeof body?.status !== "string" || typeof body?.body !== "string") {
+      return c.json({ errors: ['send {"feature": "<folder>", "title": "<one line>", "status": "<status>", "body": "<markdown>", "run": false}'] }, 400);
+    }
+    const t = intakeTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    if (!knownStatuses(t.contract).includes(body.status)) return c.json({ errors: [`"${body.status}" is not a status the contract knows`] }, 400);
+    const slug = slugOf(title);
+    if (!slug) return c.json({ errors: ["the title needs at least one letter or digit for the file name"] }, 400);
+    if (runner?.isActive(t.target.name)) return c.json({ errors: ["a run is active on this target; add issues when it is over"] }, 409);
+    const p = planInFolder(t.target.path, t.contract, body.feature.trim(), [{ slug, title, status: body.status, body: body.body }], today());
+    if (!p.ok) return c.json({ errors: [p.error] }, 400);
+    const r = await commitNewFiles(t.target.path, t.contract, p.plan.files);
+    if (!r.ok) return c.json({ errors: [r.error] }, 409);
+    const started = body.run === true ? await runFirst(t.target.name, r.files) : {};
+    return c.json({ commit: r.commit, files: r.files, ...started } satisfies CreatedView, 201);
   });
 
   app.post("/api/runs/:id/stop", (c) => {

@@ -335,8 +335,9 @@ configured host is anything else.
 
 - Parser loop, second targets, worktrees, parallel runs, schedules (designed
   for, built later).
-- Writing PRDs or issues from the UI (grilling and PRD writing stay
-  conversational in Claude Code).
+- Writing PRDs from the UI (grilling and PRD writing stay conversational in
+  Claude Code). Issues can be written from the UI since 2026-10-08: an intake
+  chat and a quick form (issue 21).
 - Any agent other than Claude Code; any model provider config.
 - Deploying the factory anywhere; multi-user; auth.
 - Editing code or diffs from the UI.

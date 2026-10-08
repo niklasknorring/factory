@@ -50,7 +50,8 @@ export function expandGlob(root: string, pattern: string): GlobMatch[] {
   return out.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 }
 
-function segmentRegex(seg: string): RegExp {
+/** A glob segment as a regular expression; `*` matches within the segment. */
+export function segmentRegex(seg: string): RegExp {
   const body = seg.split("*").map((p) => p.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*");
   return new RegExp(`^${body}$`);
 }

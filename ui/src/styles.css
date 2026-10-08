@@ -1425,3 +1425,127 @@ kbd {
   font: inherit;
   resize: vertical;
 }
+
+/* New issue page: the intake chat in the issue page's chat column, drafts and the form beside it. */
+.new-intro {
+  max-width: 38rem;
+  margin: var(--space) 0 0;
+  color: var(--ink-soft);
+}
+
+.drafts {
+  display: grid;
+  margin: 0 0 var(--space);
+  padding: 0;
+  list-style: none;
+}
+
+.drafts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space);
+  align-items: baseline;
+  padding: 6px 0 6px calc(var(--space) * 1.5);
+  border-left: 2px solid transparent;
+}
+
+.drafts li + li {
+  border-top: 1px solid var(--rule);
+}
+
+/* The open draft is marked the way the chat marks the owner's own words. */
+.drafts li[aria-current="true"] {
+  border-left-color: var(--ink);
+}
+
+.draft-link {
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.drafts li[aria-current="true"] .draft-link {
+  font-weight: 600;
+}
+
+.drafts .quiet-button {
+  margin-top: 0;
+}
+
+.created {
+  padding: var(--space) calc(var(--space) * 1.5);
+  border-left: 2px solid var(--lamp-ready);
+  background: var(--panel);
+}
+
+.created p {
+  margin: 0;
+}
+
+.created p + p {
+  margin-top: 4px;
+}
+
+.write-form {
+  max-width: 40rem;
+  gap: var(--space);
+}
+
+.write-row {
+  display: grid;
+  grid-template-columns: 8rem minmax(0, 1fr);
+  gap: var(--space);
+  align-items: center;
+}
+
+.write-form label {
+  font-weight: 600;
+}
+
+.write-form input,
+.write-form select,
+.proposal-folder input {
+  padding: 4px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.proposal-folder input {
+  background: var(--panel);
+}
+
+.write-form textarea {
+  min-height: 12rem;
+}
+
+@media (max-width: 40rem) {
+  .write-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+}
+
+.proposal-folder {
+  display: grid;
+  gap: 4px;
+  font-size: var(--step--1);
+}
+
+.proposal-folder > span:first-child {
+  font-weight: 600;
+}
+
+/* The second action beside a primary one: same shape, no fill. */
+.answer-actions button.secondary {
+  background: none;
+  color: var(--ink);
+}
+
+.new-issue .quiet-link {
+  display: inline-block;
+  margin-bottom: calc(var(--space) * 2);
+}

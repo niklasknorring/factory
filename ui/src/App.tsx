@@ -25,7 +25,9 @@ export function App() {
   const live = useLive((e) => {
     if (e.type === "targets-changed" || e.type === "resync") setTargetsVersion((v) => v + 1);
     if (e.type === "resync" || (e.type === "backlog-changed" && e.target === place.target)) setVersion((v) => v + 1);
-    if (e.type === "resync" || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
+    // Intake drafts are chats too; the New issue page lists them, so any of this target's counts.
+    const intake = e.type === "chat-changed" && e.target === place.target && place.view === "new" && e.issue.startsWith("intake:");
+    if (e.type === "resync" || intake || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
       setChatSignal((n) => n + 1);
     }
     if (e.type === "resync" || e.type === "run-changed") {

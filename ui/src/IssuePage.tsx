@@ -144,8 +144,8 @@ export function IssuePage({
       </div>
       <aside className="issue-chat">
         <Chat
-          target={target}
-          issue={issue.path}
+          api={{ base: `/api/targets/${encodeURIComponent(target)}/chat`, params: { issue: issue.path } }}
+          label={issue.path.split("/").pop()!}
           signal={chatSignal}
           canApply={canRun}
         />

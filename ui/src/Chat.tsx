@@ -6,26 +6,48 @@ import {
   post,
   type ChatMessageView,
   type ChatView,
+  type CreatedView,
   type Load,
 } from "./api.ts";
 import { foldDiff, type DiffLine } from "../../src/core/line-diff.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 
+/** Where a chat lives on the server: the route, and what identifies it (`{ issue }` or `{ draft }`). */
+export type ChatApi = { base: string; params: Record<string, string> };
+
+/** What an intake proposal's Apply did, for the page to follow up (open the run). */
+export type Applied = CreatedView;
+
 /**
- * The triage chat: talk an issue through with an agent that reads the target's code and docs.
- * It changes nothing itself; its proposals reach the backlog only through Apply.
+ * A chat with an agent that reads the target's code and docs: the triage chat on an issue, or an
+ * intake draft. It changes nothing itself; its proposals reach the backlog only through Apply.
+ * An intake chat without a draft yet starts one with its first message (`onStarted`).
  */
 export function Chat({
-  target,
-  issue,
+  api,
   signal,
   canApply,
+  title = "Talk it through",
+  intro = "Ask about this issue, or say what you've decided. The agent reads the code and the docs. It changes nothing until you apply one of its proposals.",
+  placeholder = "Ask or decide something about this issue",
+  label,
+  features,
+  onStarted,
+  onApplied,
 }: {
-  target: string;
-  issue: string;
+  api: ChatApi;
   signal: number;
   canApply: boolean;
+  title?: string;
+  intro?: string;
+  placeholder?: string;
+  /** What the proposal's diff is of (the issue's file name). */
+  label?: string;
+  /** Intake: existing feature folders, offered when choosing where new issues go. */
+  features?: string[];
+  onStarted?: (draft: string) => void;
+  onApplied?: (r: Applied) => void;
 }) {
   const [view, setView] = useState<Load<ChatView>>({ state: "loading" });
   // Bumped by our own actions, so the page doesn't depend on the live stream alone.
@@ -36,17 +58,21 @@ export function Chat({
   );
   const log = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
-  const base = `/api/targets/${encodeURIComponent(target)}/chat`;
+  const { base, params } = api;
+  const query = new URLSearchParams(params).toString();
+  // A chat that doesn't exist yet: nothing to load until the first message starts it.
+  const unstarted = query === "";
 
   useEffect(() => {
-    setView({ state: "loading" });
+    setView(unstarted ? { state: "ready", data: { messages: [], live: null } } : { state: "loading" });
     setDraft("");
     setSending({});
-  }, [target, issue]);
+  }, [base, query]);
 
   useEffect(() => {
+    if (unstarted) return;
     let live = true;
-    load<ChatView>(`${base}?issue=${encodeURIComponent(issue)}`).then(
+    load<ChatView>(`${base}?${query}`).then(
       (v) =>
         // A failed background refresh keeps the transcript on screen.
         live &&
@@ -57,7 +83,7 @@ export function Chat({
     return () => {
       live = false;
     };
-  }, [base, issue, signal, tick]);
+  }, [base, query, signal, tick]);
 
   // Follow the conversation, unless the owner has scrolled up to read.
   useEffect(() => {
@@ -80,11 +106,12 @@ export function Chat({
     if (!draft.trim() || answering || sending.busy) return;
     setSending({ busy: true });
     atBottom.current = true;
-    const r = await post(base, { issue, text: draft });
+    const r = await post<{ draft?: string }>(base, { ...params, text: draft });
     if (r.state === "ready") {
       setDraft("");
       setSending({});
       setTick((n) => n + 1);
+      if (unstarted && r.data.draft) onStarted?.(r.data.draft);
     } else
       setSending({
         error: r.state === "error" ? r.errors[0] : "Sending failed.",
@@ -94,7 +121,7 @@ export function Chat({
   return (
     <section className="chat" aria-labelledby="chat-title">
       <h4 id="chat-title" className="section-title">
-        Talk it through
+        {title}
       </h4>
       <div
         className="chat-log"
@@ -113,30 +140,23 @@ export function Chat({
         {view.state === "ready" &&
           view.data.messages.length === 0 &&
           !answering && (
-            <p className="chat-empty">
-              Ask about this issue, or say what you've decided. The agent reads
-              the code and the docs. It changes nothing until you apply one of
-              its proposals.
-            </p>
+            <p className="chat-empty">{intro}</p>
           )}
         {view.state === "ready" &&
           view.data.messages.map((m) => (
             <Message
               key={m.id}
               m={m}
-              target={target}
-              issue={issue}
+              api={api}
+              label={label}
+              features={features}
               canApply={canApply && !answering}
               onChange={refresh}
+              onApplied={onApplied}
             />
           ))}
         {view.state === "ready" && view.data.live && (
-          <Answering
-            target={target}
-            issue={issue}
-            live={view.data.live}
-            onChange={refresh}
-          />
+          <Answering api={api} live={view.data.live} onChange={refresh} />
         )}
       </div>
       <form
@@ -151,7 +171,7 @@ export function Chat({
           id="chat-draft"
           value={draft}
           rows={3}
-          placeholder="Ask or decide something about this issue"
+          placeholder={placeholder}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
@@ -180,13 +200,16 @@ export function Chat({
 
 type MessageProps = {
   m: ChatMessageView;
-  target: string;
-  issue: string;
+  api: ChatApi;
+  label: string | undefined;
+  features: string[] | undefined;
   canApply: boolean;
   onChange: () => void;
+  onApplied: ((r: Applied) => void) | undefined;
 };
 
-function Message({ m, target, issue, canApply, onChange }: MessageProps) {
+function Message(props: MessageProps) {
+  const { m } = props;
   const time = new Date(m.at).toLocaleTimeString([], {
     hour: "2-digit",
     minute: "2-digit",
@@ -215,31 +238,33 @@ function Message({ m, target, issue, canApply, onChange }: MessageProps) {
       {m.error && <p className="run-error">{m.error}</p>}
       {m.warning && <p className="run-error">{m.warning}</p>}
       {m.proposal && (
-        <ProposalBox
-          m={m}
-          target={target}
-          issue={issue}
-          canApply={canApply}
-          onChange={onChange}
-        />
+        <ProposalBox {...props} />
       )}
     </article>
   );
 }
 
-function ProposalBox({ m, target, issue, canApply, onChange }: MessageProps) {
-  const [state, setState] = useState<{ busy?: boolean; error?: string }>({});
+function ProposalBox({ m, api, label, features, canApply, onChange, onApplied }: MessageProps) {
+  const [state, setState] = useState<{ busy?: "apply" | "run"; error?: string }>({});
   const p = m.proposal!;
+  const intake = p.state === "ready" && p.feature !== undefined;
+  const [folder, setFolder] = useState(p.state === "ready" ? (p.feature ?? "") : "");
 
-  const apply = async () => {
-    setState({ busy: true });
-    const r = await post(
-      `/api/targets/${encodeURIComponent(target)}/chat/apply`,
-      { issue, message: m.id },
-    );
+  const apply = async (run: boolean) => {
+    setState({ busy: run ? "run" : "apply" });
+    const r = await post<Applied>(`${api.base}/apply`, {
+      ...api.params,
+      message: m.id,
+      ...(intake ? { feature: folder.trim(), run } : {}),
+    });
     setState(r.state === "error" ? { error: r.errors[0] } : {});
+    if (r.state === "ready") onApplied?.(r.data);
     onChange();
   };
+
+  const count = p.state === "ready" ? p.newFiles.length : 0;
+  const issues = count === 1 ? "the issue" : `${count} issues`;
+  const moved = intake && p.state === "ready" && folder.trim() !== p.feature;
 
   return (
     <div className="proposal" role="group" aria-label="Proposal">
@@ -262,25 +287,57 @@ function ProposalBox({ m, target, issue, canApply, onChange }: MessageProps) {
       )}
       {p.state === "ready" && (
         <>
-          <Diff lines={p.diff} label={issue.split("/").pop()!} />
+          {p.diff.length > 0 && <Diff lines={p.diff} label={label ?? "the issue"} />}
           {p.newFiles.map((f) => (
-            <details key={f.path} className="proposal-new">
-              <summary>New issue {f.path.split("/").pop()}</summary>
+            <details key={f.path} className="proposal-new" open={intake && count === 1}>
+              <summary>New issue {moved ? f.path.split("/").pop()!.replace(/^\d+-/, "") : f.path.split("/").pop()}</summary>
               <pre>{f.text}</pre>
             </details>
           ))}
+          {intake && (
+            <label className="proposal-folder">
+              <span>Feature folder</span>
+              <input
+                value={folder}
+                list={`folders-${m.id}`}
+                onChange={(e) => setFolder(e.target.value)}
+                spellCheck={false}
+                autoCapitalize="off"
+              />
+              <datalist id={`folders-${m.id}`}>
+                {features?.map((f) => <option key={f} value={f} />)}
+              </datalist>
+              <span className="hint">
+                {moved
+                  ? "Numbers are given in this folder when you apply. Check any “Depends on” lines."
+                  : `Goes to ${p.newFiles[0]!.path.replace(/[^/]*$/, "")}`}
+              </span>
+            </label>
+          )}
           <span className="answer-actions">
             <button
               type="button"
-              onClick={apply}
-              disabled={!canApply || state.busy}
+              onClick={() => apply(false)}
+              disabled={!canApply || !!state.busy || (intake && !folder.trim())}
             >
-              {state.busy
+              {state.busy === "apply"
                 ? "Applying…"
-                : p.newFiles.length
-                  ? `Apply and create ${p.newFiles.length === 1 ? "the issue" : `${p.newFiles.length} issues`}`
-                  : "Apply"}
+                : intake
+                  ? `Create ${issues}`
+                  : count
+                    ? `Apply and create ${issues}`
+                    : "Apply"}
             </button>
+            {intake && p.runnable && (
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => apply(true)}
+                disabled={!canApply || !!state.busy || !folder.trim()}
+              >
+                {state.busy === "run" ? "Starting…" : `Create and run`}
+              </button>
+            )}
             {!canApply && (
               <span className="hint">Wait until nothing is running.</span>
             )}
@@ -329,13 +386,11 @@ function Diff({ lines, label }: { lines: DiffLine[]; label: string }) {
 }
 
 function Answering({
-  target,
-  issue,
+  api,
   live,
   onChange,
 }: {
-  target: string;
-  issue: string;
+  api: ChatApi;
   live: NonNullable<ChatView["live"]>;
   onChange: () => void;
 }) {
@@ -348,7 +403,7 @@ function Answering({
     >
       <p className="chat-who">
         <Lamp tone="running" /> Agent is{" "}
-        {last ? `working: ${last}` : "reading the issue"}
+        {last ? `working: ${last}` : "reading"}
       </p>
       {live.text && (
         <div className="prose chat-prose">
@@ -361,9 +416,7 @@ function Answering({
         disabled={stopping}
         onClick={async () => {
           setStopping(true);
-          await post(`/api/targets/${encodeURIComponent(target)}/chat/stop`, {
-            issue,
-          });
+          await post(`${api.base}/stop`, api.params);
           onChange();
         }}
       >

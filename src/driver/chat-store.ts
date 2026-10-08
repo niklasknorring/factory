@@ -78,6 +78,27 @@ export class ChatStore {
     return r ? row(r) : null;
   }
 
+  /** Intake drafts with at least one message, newest first: the first thing the owner said, and whether any reply was applied. */
+  drafts(target: string, prefix: string): { key: string; firstText: string; at: string; appliedCommit: string | null }[] {
+    return this.db
+      .prepare(
+        `SELECT issue AS key,
+                (SELECT text FROM chat_messages f WHERE f.target = m.target AND f.issue = m.issue ORDER BY id LIMIT 1) AS first_text,
+                MAX(at) AS at,
+                MAX(applied_commit) AS applied_commit
+           FROM chat_messages m WHERE target = ? AND substr(issue, 1, ?) = ?
+          GROUP BY issue ORDER BY MAX(id) DESC`,
+      )
+      .all(target, prefix.length, prefix)
+      .map((r: any) => ({ key: r.key, firstText: r.first_text, at: r.at, appliedCommit: r.applied_commit }));
+  }
+
+  /** Forget a conversation: its messages and its session. */
+  forget(target: string, issue: string) {
+    this.db.prepare(`DELETE FROM chat_messages WHERE target = ? AND issue = ?`).run(target, issue);
+    this.db.prepare(`DELETE FROM chat_sessions WHERE target = ? AND issue = ?`).run(target, issue);
+  }
+
   markApplied(id: number, commit: string) {
     this.db.prepare(`UPDATE chat_messages SET applied_commit = ? WHERE id = ?`).run(commit, id);
   }

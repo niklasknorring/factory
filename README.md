@@ -109,5 +109,26 @@ and so do your user-level ones.
   target can use it to skip work that only makes sense after edits, e.g. a
   heavy Stop hook, in chat turns.
 
+## New issues
+
+The **New issue** tab adds to a target's backlog without leaving the factory.
+
+- **Describe the problem** is an intake chat. Paste an error or describe
+  what should change. The agent reads the code (with the same read-only
+  limits as the triage chat), asks what it needs and ends with a
+  `factory-intake` block: a feature folder and new issues in the triage
+  chat's `newIssues` shape. **Create** writes them, numbered after the
+  highest number in that folder, and commits only those files as one
+  backlog commit. **Create and run** also starts the issue loop on the first
+  new issue that can run. You can change the folder before creating.
+- Each conversation is a draft with its own kept session. Open drafts are
+  listed on the tab until you create their issues or discard them.
+- **Write it yourself** is a form (folder, title, status, text) for an
+  issue you already know. It goes through the same writer and checks.
+- The folder comes from the contract's `backlog` glob: its one wildcard
+  folder segment is the feature. The file name must match the glob's last
+  segment, and the status line must read back with `status.pattern`.
+- Nothing is written while a run is active on the target.
+
 Some designs (envelope + gates, SQLite trace, in-session correction) are
 derived from [Super Simple Software Factory](https://github.com/disler/super-simple-software-factory) (MIT).

@@ -25,10 +25,56 @@ export type Proposal = {
 export type ProposalResult = { ok: true; proposal: Proposal } | { ok: false; errors: string[] };
 
 const BLOCK = /```factory-triage[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
+const ANY_BLOCK = /```factory-(?:triage|intake)[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
 
 /** The reply's text without its proposal blocks, for showing as prose. */
 export function withoutProposal(text: string): string {
-  return text.replace(BLOCK, "").trim();
+  return text.replace(ANY_BLOCK, "").trim();
+}
+
+export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+
+/** Validate a proposal's `newIssues` list; problems go into `errors`. Undefined is an empty list. */
+export function parseNewIssues(list: unknown, statuses: string[], errors: string[]): NewIssue[] {
+  const out: NewIssue[] = [];
+  if (list !== undefined && !Array.isArray(list)) errors.push("newIssues must be a list");
+  for (const [k, n] of (Array.isArray(list) ? list : []).entries()) {
+    const where = `newIssues[${k}]`;
+    const before = errors.length;
+    if (typeof n?.slug !== "string" || !SLUG.test(n.slug)) errors.push(`${where}.slug must be kebab-case`);
+    if (typeof n?.title !== "string" || !n.title.trim() || n.title.includes("\n")) errors.push(`${where}.title must be one line`);
+    if (typeof n?.status !== "string" || !statuses.includes(n.status)) errors.push(`${where}.status must be one of ${statuses.join(", ")}`);
+    if (typeof n?.body !== "string") errors.push(`${where}.body must be markdown`);
+    if (errors.length === before) out.push({ slug: n.slug, title: n.title.trim(), status: n.status, body: n.body });
+  }
+  return out;
+}
+
+/**
+ * The files for new issues in folder `dir` (ending in "/" or ""), numbered after the highest number
+ * among `siblings`. Each must have a status line the contract reads back; problems go into `errors`.
+ */
+export function newIssueFiles(o: {
+  dir: string;
+  contract: TargetContract;
+  newIssues: NewIssue[];
+  today: string;
+  siblings: string[];
+  errors: string[];
+}): { path: string; text: string }[] {
+  const { dir, contract, today } = o;
+  let next = Math.max(0, ...o.siblings.map((f) => Number(/^(\d+)-/.exec(f)?.[1] ?? 0))) + 1;
+  const files = o.newIssues.map((n) => {
+    const name = `${String(next++).padStart(2, "0")}-${n.slug}.md`;
+    const fmt = n.status === contract.status.done ? contract.status.format.dated : contract.status.format.plain;
+    const line = fmt.replaceAll("{status}", n.status).replaceAll("{date}", today);
+    return { path: `${dir}${name}`, text: `# ${n.title}\n\n${line}\n\n${n.body.trim()}\n`.replace(/\n{3,}$/, "\n") };
+  });
+  for (const f of files) {
+    const header = f.text.slice(0, f.text.search(/^## /m) === -1 ? f.text.length : f.text.search(/^## /m));
+    if (contract.status.pattern.exec(header)?.[1] === undefined) o.errors.push(`${f.path} would have no status line the contract can read`);
+  }
+  return files;
 }
 
 /** null when the reply has no proposal block. */
@@ -50,16 +96,7 @@ export function parseProposal(text: string, statuses: string[]): ProposalResult 
   if (typeof raw.note !== "string" || !raw.note.trim()) errors.push("note must say what was decided");
   if (raw.status !== undefined) known(raw.status, "status");
   if (raw.body !== undefined && (typeof raw.body !== "string" || !raw.body.trim())) errors.push("body must be the issue's new text");
-  const newIssues: NewIssue[] = [];
-  if (raw.newIssues !== undefined && !Array.isArray(raw.newIssues)) errors.push("newIssues must be a list");
-  for (const [k, n] of (Array.isArray(raw.newIssues) ? raw.newIssues : []).entries()) {
-    const where = `newIssues[${k}]`;
-    if (typeof n?.slug !== "string" || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(n.slug)) errors.push(`${where}.slug must be kebab-case`);
-    if (typeof n?.title !== "string" || !n.title.trim() || n.title.includes("\n")) errors.push(`${where}.title must be one line`);
-    known(n?.status, `${where}.status`);
-    if (typeof n?.body !== "string") errors.push(`${where}.body must be markdown`);
-    if (!errors.length) newIssues.push({ slug: n.slug, title: n.title.trim(), status: n.status, body: n.body });
-  }
+  const newIssues = parseNewIssues(raw.newIssues, statuses, errors);
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,
@@ -107,17 +144,7 @@ export function planProposal(o: {
   if (errors.length) return { ok: false, errors };
 
   const dir = issuePath.includes("/") ? issuePath.slice(0, issuePath.lastIndexOf("/") + 1) : "";
-  let next = Math.max(0, ...o.siblings.map((f) => Number(/^(\d+)-/.exec(f)?.[1] ?? 0))) + 1;
-  const newFiles = proposal.newIssues.map((n) => {
-    const name = `${String(next++).padStart(2, "0")}-${n.slug}.md`;
-    const fmt = n.status === contract.status.done ? contract.status.format.dated : contract.status.format.plain;
-    const line = fmt.replaceAll("{status}", n.status).replaceAll("{date}", today);
-    return { path: `${dir}${name}`, text: `# ${n.title}\n\n${line}\n\n${n.body.trim()}\n`.replace(/\n{3,}$/, "\n") };
-  });
-  for (const f of newFiles) {
-    const header = f.text.slice(0, f.text.search(/^## /m) === -1 ? f.text.length : f.text.search(/^## /m));
-    if (!contract.status.pattern.exec(header)) errors.push(`${f.path} would have no status line the contract can read`);
-  }
+  const newFiles = newIssueFiles({ dir, contract, newIssues: proposal.newIssues, today, siblings: o.siblings, errors });
 
   try {
     if (proposal.status) text = setStatus(text, contract, proposal.status, today);

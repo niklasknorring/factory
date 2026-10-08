@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { EventBus } from "../server/events.ts";
 import { coalesce } from "../server/events.ts";
 import { knownStatuses, type TargetContract } from "../core/contract.ts";
 import { parseProposal, planProposal } from "../core/triage-proposal.ts";
+import { issueFolder, parseIntake, planNewIssues, type NewIssuesPlan } from "../core/new-issue.ts";
+import type { PlannedIssue } from "../core/backlog.ts";
 import type { ChatMessage, ChatStore } from "./chat-store.ts";
 import type { AgentProcess, Executor } from "./executor.ts";
 import { dirtyFiles, git } from "./git.ts";
@@ -67,6 +69,42 @@ The owner says:
 ${ownerText}`;
 }
 
+/** Intake drafts share the chat tables with issue chats, under this key instead of an issue path. */
+export const intakeKey = (draft: string) => `intake:${draft}`;
+export const isIntakeKey = (key: string) => key.startsWith("intake:");
+
+export function intakePrompt(contract: TargetContract, issues: PlannedIssue[], ownerText: string): string {
+  const statuses = knownStatuses(contract);
+  const ready = contract.status.pickable[0] ?? statuses[0];
+  const human = contract.status.human.length ? contract.status.human : statuses.filter((s) => s !== ready);
+  const features = [...new Set(issues.map((i) => i.feature).filter(Boolean))];
+  const example = issues.find((i) => i.status === ready) ?? issues.at(-1);
+  return `You are in an intake chat with the owner of this repository. Together you turn a problem, an error or an idea into new issues for its backlog, which an agent loop then builds one issue at a time.
+
+The backlog is the files matching ${contract.backlog}. ${features.length ? `Feature folders so far: ${features.join(", ")}.` : "It has no feature folders yet."}
+Before proposing, read one or two existing issues${example ? ` (e.g. ${example.path})` : ""} to follow this backlog's format: how dependencies, "${contract.acceptance}" and "${contract.comments}" are written.
+
+How this chat works:
+- You never change files. The factory writes the issues when the owner clicks Apply on a proposal.
+- Keep replies short. Ask one question at a time. If the owner pasted an error or a log, find its cause in the code before proposing, and say what you found.
+- Each issue must be small enough for one agent run and have a "${contract.acceptance}" section whose every line a check can prove.
+- When you agree, end your reply with exactly one proposal block:
+
+\`\`\`factory-intake
+{
+  "feature": "an-existing-or-new-kebab-case-folder",
+  "newIssues": [{ "slug": "short-kebab-name", "title": "Title", "status": "${ready}", "body": "Markdown after the title and status line, in this backlog's format." }]
+}
+\`\`\`
+
+Use "${ready}" only when an agent can build the issue without further decisions; otherwise ${human.map((s) => `"${s}"`).join(" or ")}. Use only these statuses: ${statuses.join(", ")}.
+The factory adds the title and status lines, and numbers new issues after the highest number in the folder, in the order listed. Refer to earlier issues in the same proposal by those numbers.
+
+The owner says:
+
+${ownerText}`;
+}
+
 export type SendResult = { ok: true } | { ok: false; error: string };
 export type ApplyResult = { ok: true; commit: string; files: string[] } | { ok: false; error: string };
 
@@ -95,41 +133,58 @@ export class ChatService {
 
   /** Start a turn. Returns once it has started; the reply arrives through the store and the bus. */
   send(target: { name: string; path: string }, contract: TargetContract, issue: string, text: string): SendResult {
-    const k = key(target.name, issue);
-    if (this.#live.has(k)) return { ok: false, error: "the agent is still answering; wait or stop it" };
     const file = join(target.path, issue);
     if (!existsSync(file)) return { ok: false, error: `${issue} does not exist` };
+    return this.#begin(target, issue, text, {
+      first: (t) => firstPrompt(issue, contract, t),
+      hash: () => hashText(readFileSync(file, "utf8")),
+      changedNote: `[${issue} changed since your last reply (the owner may have applied a proposal). Re-read it before proposing.]`,
+    });
+  }
+
+  /** Start a turn in an intake draft. The first turn tells the agent about the backlog it adds to. */
+  sendIntake(target: { name: string; path: string }, contract: TargetContract, issues: PlannedIssue[], draft: string, text: string): SendResult {
+    return this.#begin(target, intakeKey(draft), text, { first: (t) => intakePrompt(contract, issues, t), hash: null, changedNote: "" });
+  }
+
+  #begin(
+    target: { name: string; path: string },
+    chatKey: string,
+    text: string,
+    prompts: { first: (text: string) => string; hash: (() => string) | null; changedNote: string },
+  ): SendResult {
+    const k = key(target.name, chatKey);
+    if (this.#live.has(k)) return { ok: false, error: "the agent is still answering; wait or stop it" };
 
     // Taken before the first await, so two sends can't both start.
     const turn = { live: { startedAt: new Date().toISOString(), activity: [], text: "" } as ChatLive, proc: null as AgentProcess | null, stopped: false };
     this.#live.set(k, turn);
     const { store } = this.deps;
-    store.add({ target: target.name, issue, role: "owner", text, issueHash: null, costUsd: null, error: null, warning: null });
-    this.#changed(target.name, issue);
-    void this.#turn(target, contract, issue, text, turn).finally(() => {
+    store.add({ target: target.name, issue: chatKey, role: "owner", text, issueHash: null, costUsd: null, error: null, warning: null });
+    this.#changed(target.name, chatKey);
+    void this.#turn(target, chatKey, text, prompts, turn).finally(() => {
       this.#live.delete(k);
-      this.#changed(target.name, issue);
+      this.#changed(target.name, chatKey);
     });
     return { ok: true };
   }
 
   async #turn(
     target: { name: string; path: string },
-    contract: TargetContract,
     issue: string,
     text: string,
+    prompts: { first: (text: string) => string; hash: (() => string) | null; changedNote: string },
     turn: { live: ChatLive; proc: AgentProcess | null; stopped: boolean },
   ) {
     const { store, executor, timeoutMs = 15 * 60_000 } = this.deps;
-    const issueHash = hashText(readFileSync(join(target.path, issue), "utf8"));
+    const issueHash = prompts.hash ? prompts.hash() : null;
     const existing = store.session(target.name, issue);
     const sessionId = existing ?? randomUUID();
     let prompt = text;
-    if (!existing) prompt = firstPrompt(issue, contract, text);
-    else if (store.lastAgentReply(target.name, issue)?.issueHash !== issueHash) {
-      prompt = `[${issue} changed since your last reply (the owner may have applied a proposal). Re-read it before proposing.]\n\n${text}`;
+    if (!existing) prompt = prompts.first(text);
+    else if (issueHash && store.lastAgentReply(target.name, issue)?.issueHash !== issueHash) {
+      prompt = `${prompts.changedNote}\n\n${text}`;
     }
-
     const before = await dirtyFiles(target.path);
     const changed = coalesce(() => this.#changed(target.name, issue), 150);
     let result: { text: string; costUsd: number | null; ok: boolean; subtype: string } | null = null;
@@ -222,6 +277,37 @@ export class ChatService {
     return { ok: true, commit: sha, files };
   }
 
+  /**
+   * Write and commit the new issues an intake reply proposes, in `feature` when the owner chose
+   * another folder. Only the new files are committed.
+   */
+  async applyIntake(
+    target: { name: string; path: string },
+    contract: TargetContract,
+    draft: string,
+    messageId: number,
+    feature?: string,
+  ): Promise<ApplyResult> {
+    const { store, today = isoToday } = this.deps;
+    const m = store.get(messageId);
+    if (!m || m.target !== target.name || m.issue !== intakeKey(draft) || m.role !== "agent") return { ok: false, error: "no such reply in this draft" };
+    const preview = intakePreviewOf(target.path, contract, m, today(), feature);
+    if (!preview.ok) return { ok: false, error: preview.error };
+    const r = await commitNewFiles(target.path, contract, preview.plan.files);
+    if (!r.ok) return r;
+    store.markApplied(m.id, r.commit);
+    this.#changed(target.name, m.issue);
+    return r;
+  }
+
+  /** Drop a draft's transcript and session. Refused while its agent is answering. */
+  forgetIntake(target: string, draft: string): boolean {
+    if (this.#live.has(key(target, intakeKey(draft)))) return false;
+    this.deps.store.forget(target, intakeKey(draft));
+    this.#changed(target, intakeKey(draft));
+    return true;
+  }
+
   #changed(target: string, issue: string) {
     this.deps.bus?.publish({ type: "chat-changed", target, issue });
   }
@@ -247,6 +333,61 @@ export function previewOf(targetPath: string, contract: TargetContract, m: ChatM
   const plan = planProposal({ current, issuePath: m.issue, contract, proposal: parsed.proposal, today, siblings });
   if (!plan.ok) return { ok: false, error: `the proposal can't be applied: ${plan.errors.join("; ")}`, current };
   return { ok: true, plan, current };
+}
+
+export type IntakePreview =
+  | { ok: true; plan: Extract<NewIssuesPlan, { ok: true }>; feature: string }
+  | { ok: false; error: string; feature?: string };
+
+/** What applying an intake reply would write now, in `feature` or the folder the agent proposed. */
+export function intakePreviewOf(targetPath: string, contract: TargetContract, m: ChatMessage, today: string, feature?: string): IntakePreview {
+  const parsed = parseIntake(m.text, knownStatuses(contract));
+  if (!parsed) return { ok: false, error: "this reply has no proposal" };
+  if (!parsed.ok) return { ok: false, error: `the proposal can't be applied: ${parsed.errors.join("; ")}` };
+  if (m.appliedCommit) return { ok: false, error: `already applied in ${m.appliedCommit}` };
+  const chosen = feature ?? parsed.proposal.feature;
+  return planInFolder(targetPath, contract, chosen, parsed.proposal.newIssues, today);
+}
+
+/** Plan new issues in a feature folder as it is on disk now. */
+export function planInFolder(
+  targetPath: string,
+  contract: TargetContract,
+  feature: string,
+  newIssues: Parameters<typeof planNewIssues>[0]["newIssues"],
+  today: string,
+): IntakePreview {
+  const folder = issueFolder(contract, feature);
+  if (!folder.ok) return { ok: false, error: folder.error, feature };
+  const dir = join(targetPath, folder.dir);
+  const siblings = existsSync(dir) ? readdirSync(dir) : [];
+  const plan = planNewIssues({ contract, feature, newIssues, today, siblings });
+  if (!plan.ok) return { ok: false, error: `the issues can't be written: ${plan.errors.join("; ")}`, feature };
+  return { ok: true, plan, feature };
+}
+
+/**
+ * Write new issue files and commit only them as one backlog commit. Nothing is left behind when
+ * the commit fails. Refuses to overwrite.
+ */
+export async function commitNewFiles(targetPath: string, contract: TargetContract, files: { path: string; text: string }[]): Promise<ApplyResult> {
+  const taken = files.find((f) => existsSync(join(targetPath, f.path)));
+  if (taken) return { ok: false, error: `${taken.path} already exists; try again` };
+  const paths = files.map((f) => f.path);
+  for (const f of files) {
+    mkdirSync(dirname(join(targetPath, f.path)), { recursive: true });
+    writeFileSync(join(targetPath, f.path), f.text);
+  }
+  const subject = paths.length === 1 ? `add ${paths[0]}` : `add ${paths.length} issues in ${dirname(paths[0]!)}`;
+  const add = await git(targetPath, ["add", "--", ...paths]);
+  const commit = add.ok ? await git(targetPath, ["commit", "-q", "-m", `${contract.backlogCommitPrefix} ${subject}`, "--", ...paths]) : add;
+  if (!commit.ok) {
+    await git(targetPath, ["reset", "-q", "--", ...paths]);
+    for (const p of paths) rmSync(join(targetPath, p), { force: true });
+    return { ok: false, error: `committing failed: ${commit.error}` };
+  }
+  const head = await git(targetPath, ["rev-parse", "--short", "HEAD"]);
+  return { ok: true, commit: head.ok ? head.out.trim() : "", files: paths };
 }
 
 /** The line of stderr that says what went wrong: the first error line, else the last line. */

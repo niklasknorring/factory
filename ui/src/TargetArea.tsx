@@ -7,6 +7,7 @@ import { Queue } from "./Queue.tsx";
 import { Inbox } from "./Inbox.tsx";
 import { RunHistory } from "./RunHistory.tsx";
 import { RunPage } from "./RunPage.tsx";
+import { NewIssuePage } from "./NewIssuePage.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
 /** The selected target's area: tabs, then the board, your queue, or one issue. */
@@ -20,7 +21,7 @@ export function TargetArea({
 }: {
   target: TargetView | null;
   place: Place;
-  go: (p: Place) => void;
+  go: (p: Place, mode?: "push" | "replace") => void;
   /** Changes when the backlog changed on disk. */
   version: number;
   /** Changes when any run changed. */
@@ -80,6 +81,9 @@ export function TargetArea({
             <a {...linkTo(at("runs"), go)} aria-current={place.view === "runs" && !place.issue ? "page" : undefined}>
               Runs
             </a>
+            <a {...linkTo(at("new"), go)} aria-current={place.view === "new" && !place.issue ? "page" : undefined}>
+              New issue
+            </a>
           </nav>
         )}
       </header>
@@ -110,6 +114,8 @@ export function TargetArea({
           runSignal={runSignal}
           chatSignal={chatSignal}
         />
+      ) : place.view === "new" ? (
+        <NewIssuePage target={target.name} place={place} go={go} signal={chatSignal} version={version} canRun={canRun} />
       ) : place.view === "runs" ? (
         <RunHistory target={target.name} plan={plan.data} signal={runSignal} from={at("runs")} go={go} />
       ) : place.view === "inbox" ? (
