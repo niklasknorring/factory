@@ -30,3 +30,27 @@ Generic proposal (no target knowledge in the factory):
   follow-up issues cut.
 
 ## Comments
+
+2026-10-12 — Proposal from the Beads comparison (Beads computes "ready" from
+a dependency graph, `bd ready`; here a cross-target block is prose that a
+human has to notice). Not decided; for triage.
+
+- **Resolve it in code first, unblock by hand.** Parse `blockedBy` from the
+  header, resolve the path against the registered targets (refuse a path
+  outside every target), read the blocker's status with *its* target's
+  contract. The board shows the blocked issue with a lamp: blocker open /
+  blocker done / blocker missing. One click "unblock" writes the pickable
+  status as a backlog commit, as triage does today. This alone fixes "nobody
+  notices".
+- **Automatic later, opt-in per target** (`"autoUnblock": true`): on board
+  refresh, a blocked issue whose blocker is `done` gets the pickable status
+  in a backlog commit. Only after the manual version has been used for a
+  while, since an auto-unblock in one target can start a drain run there.
+- **A missing or unparseable blocker is shown, never guessed**: the issue
+  stays blocked with a "blocker not found" lamp.
+- **Out of scope for now:** side-by-side feature folders (nice to have, not
+  needed to unstick issues), and `Depends on` across feature folders in the
+  same target.
+- Once it exists, the "When that issue is done, set this one to
+  ready-for-agent" lines in family-tree's and tree-cms's CLAUDE.md can say
+  "the factory shows it" instead.
