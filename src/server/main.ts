@@ -34,7 +34,7 @@ const command = process.env.FACTORY_CLAUDE ? (JSON.parse(process.env.FACTORY_CLA
 const executor = localExecutor(command);
 const runner = new Runner({ trace, executor, bus });
 const chatStore = new ChatStore(trace.db);
-const chat = { store: chatStore, service: new ChatService({ store: chatStore, executor, bus }) };
+const chat = { store: chatStore, service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images") }) };
 
 const app = createApp(config, { bus, runner, trace, chat });
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.

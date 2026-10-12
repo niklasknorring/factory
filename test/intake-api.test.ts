@@ -49,7 +49,7 @@ function makeApp(o: { active?: boolean } = {}) {
   const store = new ChatStore(trace.db);
   const argsFile = join(dataDir, "args.json");
   process.env.FAKE_ARGS_FILE = argsFile;
-  const service = new ChatService({ store, bus: new EventBus(), executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]), today: () => "2026-10-08" });
+  const service = new ChatService({ store, bus: new EventBus(), executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]), today: () => "2026-10-08", imagesDir: join(dataDir, "chat-images") });
   const { runner, started } = fakeRunner(o.active);
   const app = createApp(
     { host: "127.0.0.1", port: 4700, dataDir, targets: [{ name: "fixture", path }] },
@@ -66,7 +66,7 @@ function makeApp(o: { active?: boolean } = {}) {
   const info = async () => (await (await app.request("/api/targets/fixture/intake/info")).json()) as any;
   const drafts = async () => (await info()).drafts as any[];
   const args = () => JSON.parse(readFileSync(argsFile, "utf8")).argv as string[];
-  return { app, path, dataDir, post, say, view, drafts, info, args, started };
+  return { app, path, dataDir, post, say, view, drafts, info, args, started, service };
 }
 
 test("a draft keeps one session; its first prompt describes the backlog", async () => {
@@ -159,6 +159,20 @@ test("writes are refused while a run is active, and a bad proposal is never appl
   assert.match(m.proposal.reason, /feature must be/);
   assert.equal((await c.post("/intake/apply", { draft: bad.draft, message: m.id })).status, 409);
   assert.equal(gitOut(c.path, "status", "--porcelain"), "");
+});
+
+test("an intake draft can start with a screenshot, and discarding it deletes the image", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "That's the load error.");
+  const r = await c.post("/intake", { text: "What is this?", images: ["data:image/jpeg;base64," + Buffer.from("jpg").toString("base64")] });
+  assert.equal(r.status, 202);
+  const { draft } = (await r.json()) as { draft: string };
+  for (let i = 0; i < 200 && c.service.isActive("fixture", `intake:${draft}`); i++) await new Promise((r) => setTimeout(r, 25));
+  const [image] = (await c.view(draft)).messages[0].images as string[];
+  assert.match(image!, /\.jpg$/);
+  assert.ok(existsSync(join(c.dataDir, "chat-images", image!)));
+  assert.equal((await c.post("/intake/discard", { draft })).status, 200);
+  assert.equal(existsSync(join(c.dataDir, "chat-images", image!)), false);
 });
 
 test("discard forgets a draft", async () => {

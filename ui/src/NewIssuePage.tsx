@@ -250,7 +250,7 @@ function WriteForm({
 
 function firstLine(text: string): string {
   const line = text.trim().split("\n")[0] ?? "";
-  return line.length > 80 ? `${line.slice(0, 79)}…` : line || "(empty)";
+  return line.length > 80 ? `${line.slice(0, 79)}…` : line || "Screenshot";
 }
 
 function when(iso: string): string {

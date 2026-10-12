@@ -18,6 +18,8 @@ export type ChatMessage = {
   warning: string | null;
   /** The commit that applied this reply's proposal. */
   appliedCommit: string | null;
+  /** Owner messages: file names of pasted images, in the chat images folder. */
+  images: string[];
 };
 
 /** Triage chat transcripts and their Claude sessions, in the factory's SQLite database. One session per issue. */
@@ -37,6 +39,8 @@ export class ChatStore {
       );
       CREATE INDEX IF NOT EXISTS chat_messages_issue ON chat_messages(target, issue, id);
     `);
+    const columns = db.prepare(`PRAGMA table_info(chat_messages)`).all() as { name: string }[];
+    if (!columns.some((c) => c.name === "images")) db.exec(`ALTER TABLE chat_messages ADD COLUMN images TEXT`);
   }
 
   /** The session id once a turn has started it in Claude Code; null before. */
@@ -53,12 +57,13 @@ export class ChatStore {
       .run(target, issue, sessionId, this.now().toISOString());
   }
 
-  add(m: Omit<ChatMessage, "id" | "at" | "appliedCommit">): ChatMessage {
+  add(m: Omit<ChatMessage, "id" | "at" | "appliedCommit" | "images"> & { images?: string[] }): ChatMessage {
+    const images = m.images?.length ? JSON.stringify(m.images) : null;
     const r = this.db
       .prepare(
-        `INSERT INTO chat_messages (target, issue, role, text, at, issue_hash, cost_usd, error, warning) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_messages (target, issue, role, text, at, issue_hash, cost_usd, error, warning, images) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(m.target, m.issue, m.role, m.text, this.now().toISOString(), m.issueHash, m.costUsd, m.error, m.warning);
+      .run(m.target, m.issue, m.role, m.text, this.now().toISOString(), m.issueHash, m.costUsd, m.error, m.warning, images);
     return this.get(Number(r.lastInsertRowid))!;
   }
 
@@ -93,10 +98,12 @@ export class ChatStore {
       .map((r: any) => ({ key: r.key, firstText: r.first_text, at: r.at, appliedCommit: r.applied_commit }));
   }
 
-  /** Forget a conversation: its messages and its session. */
-  forget(target: string, issue: string) {
+  /** Forget a conversation: its messages and its session. Returns the images its messages had, for the caller to delete. */
+  forget(target: string, issue: string): string[] {
+    const images = this.messages(target, issue).flatMap((m) => m.images);
     this.db.prepare(`DELETE FROM chat_messages WHERE target = ? AND issue = ?`).run(target, issue);
     this.db.prepare(`DELETE FROM chat_sessions WHERE target = ? AND issue = ?`).run(target, issue);
+    return images;
   }
 
   markApplied(id: number, commit: string) {
@@ -117,5 +124,6 @@ function row(r: any): ChatMessage {
     error: r.error,
     warning: r.warning,
     appliedCommit: r.applied_commit,
+    images: r.images ? JSON.parse(r.images) : [],
   };
 }

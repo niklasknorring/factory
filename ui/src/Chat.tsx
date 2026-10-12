@@ -10,6 +10,7 @@ import {
   type Load,
 } from "./api.ts";
 import { foldDiff, type DiffLine } from "../../src/core/line-diff.ts";
+import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/core/chat-images.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 
@@ -53,6 +54,9 @@ export function Chat({
   // Bumped by our own actions, so the page doesn't depend on the live stream alone.
   const [tick, setTick] = useState(0);
   const [draft, setDraft] = useState("");
+  // Pasted or dropped images, as data URLs, until the message is sent.
+  const [images, setImages] = useState<string[]>([]);
+  const [imageError, setImageError] = useState<string | null>(null);
   const [sending, setSending] = useState<{ busy?: boolean; error?: string }>(
     {},
   );
@@ -66,6 +70,8 @@ export function Chat({
   useEffect(() => {
     setView(unstarted ? { state: "ready", data: { messages: [], live: null } } : { state: "loading" });
     setDraft("");
+    setImages([]);
+    setImageError(null);
     setSending({});
   }, [base, query]);
 
@@ -101,14 +107,34 @@ export function Chat({
     return () => clearInterval(t);
   }, [answering]);
 
+  const attach = async (files: File[]) => {
+    const pictures = files.filter((f) => f.type.startsWith("image/"));
+    if (!pictures.length) return false;
+    const problems: string[] = [];
+    const urls: string[] = [];
+    for (const f of pictures) {
+      if (!IMAGE_TYPES[f.type]) problems.push(`${f.name || "That image"} is not a PNG, JPEG, GIF or WebP.`);
+      else if (f.size > MAX_IMAGE_BYTES) problems.push(`${f.name || "That image"} is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB; crop or shrink it.`);
+      else urls.push(await dataUrl(f));
+    }
+    if (images.length + urls.length > MAX_IMAGES) problems.push(`Attach at most ${MAX_IMAGES} images to one message.`);
+    setImages((old) => [...old, ...urls].slice(0, MAX_IMAGES));
+    setImageError(problems[0] ?? null);
+    return true;
+  };
+
+  const canSend = (!!draft.trim() || images.length > 0) && !answering && !sending.busy;
+
   const send = async (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!draft.trim() || answering || sending.busy) return;
+    if (!canSend) return;
     setSending({ busy: true });
     atBottom.current = true;
-    const r = await post<{ draft?: string }>(base, { ...params, text: draft });
+    const r = await post<{ draft?: string }>(base, { ...params, text: draft, ...(images.length ? { images } : {}) });
     if (r.state === "ready") {
       setDraft("");
+      setImages([]);
+      setImageError(null);
       setSending({});
       setTick((n) => n + 1);
       if (unstarted && r.data.draft) onStarted?.(r.data.draft);
@@ -163,6 +189,16 @@ export function Chat({
         className="chat-compose"
         onSubmit={send}
         aria-label="Message the agent"
+        onDragOver={(e) => {
+          if (e.dataTransfer.types.includes("Files")) e.preventDefault();
+        }}
+        onDrop={(e) => {
+          const files = [...e.dataTransfer.files];
+          if (files.some((f) => f.type.startsWith("image/"))) {
+            e.preventDefault();
+            void attach(files);
+          }
+        }}
       >
         <label htmlFor="chat-draft" className="visually-hidden">
           Message to the agent
@@ -173,19 +209,45 @@ export function Chat({
           rows={3}
           placeholder={placeholder}
           onChange={(e) => setDraft(e.target.value)}
+          onPaste={(e) => {
+            const files = [...e.clipboardData.files];
+            // Text pastes as usual; only an image is taken over.
+            if (files.some((f) => f.type.startsWith("image/"))) {
+              e.preventDefault();
+              void attach(files);
+            }
+          }}
           onKeyDown={(e) => {
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
           }}
         />
+        {images.length > 0 && (
+          <ul className="chat-attachments" aria-label="Images to send">
+            {images.map((url, n) => (
+              <li key={n}>
+                <img src={url} alt={`Pasted image ${n + 1}`} />
+                <button
+                  type="button"
+                  className="quiet-button"
+                  onClick={() => setImages((old) => old.filter((_, k) => k !== n))}
+                >
+                  Remove<span className="visually-hidden"> image {n + 1}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {imageError && (
+          <span className="run-error" role="alert">
+            {imageError}
+          </span>
+        )}
         <span className="answer-actions">
-          <button
-            type="submit"
-            disabled={!draft.trim() || answering || sending.busy}
-          >
+          <button type="submit" disabled={!canSend}>
             {sending.busy ? "Sending…" : "Send"}
           </button>
           <span className="hint">
-            {answering ? "The agent is answering." : "⌘ Enter sends."}
+            {answering ? "The agent is answering." : "⌘ Enter sends. Paste or drop a screenshot to attach it."}
           </span>
           {sending.error && (
             <span className="run-error" role="alert">
@@ -227,7 +289,20 @@ function Message(props: MessageProps) {
         )}
       </p>
       {m.role === "owner" ? (
-        <p className="chat-owner-text">{m.text}</p>
+        <>
+          {m.text && <p className="chat-owner-text">{m.text}</p>}
+          {m.images.length > 0 && (
+            <ul className="chat-attachments">
+              {m.images.map((name, n) => (
+                <li key={name}>
+                  <a href={`/api/chat-images/${name}`} target="_blank" rel="noreferrer">
+                    <img src={`/api/chat-images/${name}`} alt={`Screenshot ${n + 1}, opens full size`} />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
       ) : (
         m.prose && (
           <div className="prose chat-prose">
@@ -424,4 +499,13 @@ function Answering({
       </button>
     </article>
   );
+}
+
+function dataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
 }

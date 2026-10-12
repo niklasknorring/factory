@@ -1431,6 +1431,37 @@ kbd {
   resize: vertical;
 }
 
+/* Pasted screenshots: in the compose box before sending, and under the owner's message after. */
+.chat-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-attachments li {
+  display: grid;
+  justify-items: start;
+  gap: 2px;
+}
+
+.chat-attachments img {
+  display: block;
+  max-width: 10rem;
+  max-height: 7rem;
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--panel);
+  object-fit: contain;
+}
+
+.chat-attachments a:focus-visible img {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
 /* New issue page: the intake chat in the issue page's chat column, drafts and the form beside it. */
 .new-intro {
   max-width: 38rem;

@@ -7,6 +7,7 @@ import { knownStatuses, type TargetContract } from "../core/contract.ts";
 import { parseProposal, planProposal } from "../core/triage-proposal.ts";
 import { issueFolder, parseIntake, planNewIssues, type NewIssuesPlan } from "../core/new-issue.ts";
 import type { PlannedIssue } from "../core/backlog.ts";
+import { withImages, type PastedImage } from "../core/chat-images.ts";
 import type { ChatMessage, ChatStore } from "./chat-store.ts";
 import type { AgentProcess, Executor } from "./executor.ts";
 import { dirtyFiles, git } from "./git.ts";
@@ -112,8 +113,20 @@ export class ChatService {
   #live = new Map<string, { live: ChatLive; proc: AgentProcess | null; stopped: boolean }>();
 
   constructor(
-    private deps: { store: ChatStore; executor: Executor; bus?: EventBus; timeoutMs?: number; today?: () => string },
+    private deps: {
+      store: ChatStore;
+      executor: Executor;
+      bus?: EventBus;
+      timeoutMs?: number;
+      today?: () => string;
+      /** Where pasted images are kept. Without it, messages with images are refused. */
+      imagesDir?: string;
+    },
   ) {}
+
+  get imagesDir(): string | undefined {
+    return this.deps.imagesDir;
+  }
 
   live(target: string, issue: string): ChatLive | null {
     return this.#live.get(key(target, issue))?.live ?? null;
@@ -132,10 +145,10 @@ export class ChatService {
   }
 
   /** Start a turn. Returns once it has started; the reply arrives through the store and the bus. */
-  send(target: { name: string; path: string }, contract: TargetContract, issue: string, text: string): SendResult {
+  send(target: { name: string; path: string }, contract: TargetContract, issue: string, text: string, images: PastedImage[] = []): SendResult {
     const file = join(target.path, issue);
     if (!existsSync(file)) return { ok: false, error: `${issue} does not exist` };
-    return this.#begin(target, issue, text, {
+    return this.#begin(target, issue, text, images, {
       first: (t) => firstPrompt(issue, contract, t),
       hash: () => hashText(readFileSync(file, "utf8")),
       changedNote: `[${issue} changed since your last reply (the owner may have applied a proposal). Re-read it before proposing.]`,
@@ -143,26 +156,42 @@ export class ChatService {
   }
 
   /** Start a turn in an intake draft. The first turn tells the agent about the backlog it adds to. */
-  sendIntake(target: { name: string; path: string }, contract: TargetContract, issues: PlannedIssue[], draft: string, text: string): SendResult {
-    return this.#begin(target, intakeKey(draft), text, { first: (t) => intakePrompt(contract, issues, t), hash: null, changedNote: "" });
+  sendIntake(
+    target: { name: string; path: string },
+    contract: TargetContract,
+    issues: PlannedIssue[],
+    draft: string,
+    text: string,
+    images: PastedImage[] = [],
+  ): SendResult {
+    return this.#begin(target, intakeKey(draft), text, images, { first: (t) => intakePrompt(contract, issues, t), hash: null, changedNote: "" });
   }
 
   #begin(
     target: { name: string; path: string },
     chatKey: string,
     text: string,
+    images: PastedImage[],
     prompts: { first: (text: string) => string; hash: (() => string) | null; changedNote: string },
   ): SendResult {
     const k = key(target.name, chatKey);
     if (this.#live.has(k)) return { ok: false, error: "the agent is still answering; wait or stop it" };
+    const { imagesDir } = this.deps;
+    if (images.length && !imagesDir) return { ok: false, error: "this server was started without a place for images" };
 
     // Taken before the first await, so two sends can't both start.
     const turn = { live: { startedAt: new Date().toISOString(), activity: [], text: "" } as ChatLive, proc: null as AgentProcess | null, stopped: false };
     this.#live.set(k, turn);
     const { store } = this.deps;
-    store.add({ target: target.name, issue: chatKey, role: "owner", text, issueHash: null, costUsd: null, error: null, warning: null });
+    const names = images.map((i) => `${randomUUID()}.${i.ext}`);
+    if (names.length) {
+      mkdirSync(imagesDir!, { recursive: true });
+      images.forEach((i, n) => writeFileSync(join(imagesDir!, names[n]!), i.data));
+    }
+    store.add({ target: target.name, issue: chatKey, role: "owner", text, images: names, issueHash: null, costUsd: null, error: null, warning: null });
     this.#changed(target.name, chatKey);
-    void this.#turn(target, chatKey, text, prompts, turn).finally(() => {
+    const said = withImages(text, names.map((n) => join(imagesDir!, n)));
+    void this.#turn(target, chatKey, said, prompts, turn).finally(() => {
       this.#live.delete(k);
       this.#changed(target.name, chatKey);
     });
@@ -189,7 +218,9 @@ export class ChatService {
     const changed = coalesce(() => this.#changed(target.name, issue), 150);
     let result: { text: string; costUsd: number | null; ok: boolean; subtype: string } | null = null;
     let started = false;
-    const proc = executor.start({ cwd: target.path, prompt, sessionId, resume: !!existing, flags: CHAT_FLAGS, session: "chat" });
+    // The images folder is readable in every turn, so the agent can look back at earlier screenshots.
+    const flags = this.deps.imagesDir ? [...CHAT_FLAGS, "--add-dir", this.deps.imagesDir] : CHAT_FLAGS;
+    const proc = executor.start({ cwd: target.path, prompt, sessionId, resume: !!existing, flags, session: "chat" });
     turn.proc = proc;
     const timer = setTimeout(() => {
       turn.stopped = true;
@@ -303,7 +334,9 @@ export class ChatService {
   /** Drop a draft's transcript and session. Refused while its agent is answering. */
   forgetIntake(target: string, draft: string): boolean {
     if (this.#live.has(key(target, intakeKey(draft)))) return false;
-    this.deps.store.forget(target, intakeKey(draft));
+    const images = this.deps.store.forget(target, intakeKey(draft));
+    const dir = this.deps.imagesDir;
+    if (dir) for (const name of images) rmSync(join(dir, name), { force: true });
     this.#changed(target, intakeKey(draft));
     return true;
   }

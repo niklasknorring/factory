@@ -13,6 +13,7 @@ import { lineDiff, type DiffLine } from "../core/line-diff.ts";
 import { withoutProposal } from "../core/triage-proposal.ts";
 import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService } from "../driver/chat.ts";
 import { slugOf } from "../core/new-issue.ts";
+import { imageType, isImageName, parseImages } from "../core/chat-images.ts";
 import { commitFiles, fetchRemote, pushBranch, pushState, type PushResult, type PushState } from "../driver/push.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
@@ -267,6 +268,25 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     return r.ok ? c.json(r) : c.json({ errors: [r.error] }, 409);
   });
 
+  /** A chat message from the owner: text, pasted images, or both. `error` is unset when the shape itself is wrong. */
+  const messageOf = (body: { text?: unknown; images?: unknown } | null) => {
+    if (body?.text !== undefined && typeof body.text !== "string") return { ok: false as const };
+    const parsed = parseImages(body?.images);
+    if (!parsed.ok) return { ok: false as const, error: parsed.error };
+    const text = ((body?.text as string | undefined) ?? "").trim();
+    if (!text && !parsed.images.length) return { ok: false as const };
+    return { ok: true as const, text, images: parsed.images };
+  };
+
+  // Images pasted into chats. Names are random ids, so a name is the only way to one.
+  app.get("/api/chat-images/:file", (c) => {
+    const file = c.req.param("file");
+    const dir = chat?.service.imagesDir;
+    const path = dir && isImageName(file) ? join(dir, file) : null;
+    if (!path || !existsSync(path)) return c.json({ errors: ["no such image"] }, 404);
+    return c.body(readFileSync(path), 200, { "content-type": imageType(file)!, "cache-control": "private, max-age=31536000, immutable" });
+  });
+
   // Triage chat: one kept Claude session per issue. The agent reads; Apply writes.
   const chatTarget = (name: string, issue: unknown) => {
     if (!chat) return { ok: false as const, status: 503 as const, errors: ["this server was started without the triage chat"] };
@@ -297,11 +317,12 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
   });
 
   app.post("/api/targets/:name/chat", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; text?: unknown } | null;
-    if (typeof body?.text !== "string" || !body.text.trim()) return c.json({ errors: ['send {"issue": "<path>", "text": "<message>"}'] }, 400);
-    const t = chatTarget(c.req.param("name"), body.issue);
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; text?: unknown; images?: unknown } | null;
+    const said = messageOf(body);
+    if (!said.ok) return c.json({ errors: [said.error ?? 'send {"issue": "<path>", "text": "<message>", "images": ["<data URL>"]}'] }, 400);
+    const t = chatTarget(c.req.param("name"), body!.issue);
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    const r = t.chat.service.send(t.target, t.contract, t.issue, body.text.trim());
+    const r = t.chat.service.send(t.target, t.contract, t.issue, said.text, said.images);
     return r.ok ? c.json({ sent: true }, 202) : c.json({ errors: [r.error] }, 409);
   });
 
@@ -386,13 +407,14 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
   });
 
   app.post("/api/targets/:name/intake", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; text?: unknown } | null;
-    if (typeof body?.text !== "string" || !body.text.trim()) return c.json({ errors: ['send {"text": "<message>", "draft": "<id, after the first>"}'] }, 400);
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; text?: unknown; images?: unknown } | null;
+    const said = messageOf(body);
+    if (!said.ok) return c.json({ errors: [said.error ?? 'send {"text": "<message>", "images": ["<data URL>"], "draft": "<id, after the first>"}'] }, 400);
     const t = intakeTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    const draft = body.draft === undefined ? randomUUID() : draftOf(body.draft);
+    const draft = body!.draft === undefined ? randomUUID() : draftOf(body!.draft);
     if (!draft) return c.json({ errors: ["that is not a draft id"] }, 400);
-    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, body.text.trim());
+    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, said.text, said.images);
     return r.ok ? c.json({ draft }, 202) : c.json({ errors: [r.error] }, 409);
   });
 

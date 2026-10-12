@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app.ts";
@@ -41,6 +41,7 @@ function makeApp(dataDir = mkdtempSync(join(tmpdir(), "factory-chat-")), path = 
     bus,
     executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]),
     today: () => "2026-10-07",
+    imagesDir: join(dataDir, "chat-images"),
   });
   const app = createApp(
     { host: "127.0.0.1", port: 4700, dataDir, targets: [{ name: "fixture", path }] },
@@ -152,4 +153,36 @@ test("the next turn after the issue changed tells the agent to re-read it", asyn
   await c.settled();
   const a = c.args();
   assert.match(a[a.indexOf("-p") + 1]!, /^\[\.scratch\/alpha\/issues\/06-review-copy\.md changed since your last reply/);
+});
+
+const PNG = "data:image/png;base64," + Buffer.from("\x89PNG fake").toString("base64");
+
+test("pasted images are stored, pointed out to the agent, readable by it and served to the page", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "I see the overlap.");
+  const send = (body: object) => c.app.request("/api/targets/fixture/chat", { method: "POST", headers: json, body: JSON.stringify({ issue: ISSUE, ...body }) });
+  assert.equal((await send({ text: "This overlaps", images: [PNG] })).status, 202);
+  await c.settled();
+  const argv = c.args();
+  const dir = join(c.dataDir, "chat-images");
+  assert.equal(argv[argv.indexOf("--add-dir") + 1], dir);
+  const prompt = argv[argv.indexOf("-p") + 1]!;
+  const path = new RegExp(`${dir}/[0-9a-f-]{36}\\.png`).exec(prompt)?.[0];
+  assert.ok(path, prompt);
+  assert.match(prompt, /This overlaps\n\n\[The owner attached a screenshot\. Look at it with the Read tool/);
+  assert.equal(readFileSync(path).toString(), "\x89PNG fake");
+
+  const owner = (await c.view()).messages[0];
+  assert.deepEqual(owner.images, [path.split("/").pop()]);
+  const served = await c.app.request(`/api/chat-images/${owner.images[0]}`);
+  assert.equal(served.status, 200);
+  assert.equal(served.headers.get("content-type"), "image/png");
+  assert.equal((await c.app.request("/api/chat-images/..%2Fargs.json")).status, 404);
+
+  assert.equal((await send({ images: [PNG] })).status, 202, "an image alone is a message");
+  await c.settled();
+  assert.equal((await send({ text: "x", images: ["data:text/html;base64,PGI+"] })).status, 400);
+  assert.equal((await send({ text: "x", images: Array(7).fill(PNG) })).status, 400);
+  assert.equal((await send({ text: " " })).status, 400);
+  assert.ok(existsSync(dir));
 });
