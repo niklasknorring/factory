@@ -71,8 +71,9 @@ export function TargetArea({
   const queueCount = plan.state === "ready" ? plan.data.yourQueue.length : null;
   const inboxCount = plan.state === "ready" ? plan.data.inbox.length : null;
   const at = (view: Place["view"]): Place => ({ target: target.name, view, issue: null });
-  // Run buttons show only when nothing is running or pushing on this target.
-  const canRun = !target.activeRun && !target.pushing;
+  // Run buttons show only when nothing is running, draining or pushing on this target.
+  const draining = !!target.drain && target.drain.state !== "stopped";
+  const canRun = !target.activeRun && !target.pushing && !draining;
 
   return (
     <main className="main" aria-labelledby="target-title">
@@ -144,7 +145,7 @@ export function TargetArea({
       ) : place.view === "queue" ? (
         <Queue target={target.name} plan={plan.data} go={go} />
       ) : (
-        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} running={target.activeRun?.issue ?? null} />
+        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} running={target.activeRun?.issue ?? null} drain={target.drain ?? null} />
       )}
     </main>
   );

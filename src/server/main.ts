@@ -8,6 +8,7 @@ import { EventBus } from "./events.ts";
 import { watchTarget } from "./watch.ts";
 import { localExecutor } from "../driver/executor.ts";
 import { Runner } from "../driver/runner.ts";
+import { Drainer } from "../driver/drain.ts";
 import { TraceStore } from "../driver/trace.ts";
 import { ChatService } from "../driver/chat.ts";
 import { ChatStore } from "../driver/chat-store.ts";
@@ -33,10 +34,11 @@ if (interrupted) console.log(`closed ${interrupted} run(s) left open by a previo
 const command = process.env.FACTORY_CLAUDE ? (JSON.parse(process.env.FACTORY_CLAUDE) as string[]) : ["claude"];
 const executor = localExecutor(command);
 const runner = new Runner({ trace, executor, bus });
+const drainer = new Drainer({ runner, bus });
 const chatStore = new ChatStore(trace.db);
 const chat = { store: chatStore, service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images") }) };
 
-const app = createApp(config, { bus, runner, trace, chat });
+const app = createApp(config, { bus, runner, drainer, trace, chat });
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.
 app.use("/*", serveStatic({ root: "ui/dist" }));
 

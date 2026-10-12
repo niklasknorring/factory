@@ -9,15 +9,16 @@
 //   escalate      set the issue to needs-info, add a question under Comments, commit, report escalated
 //   escalate-sloppy  set needs-info but commit nothing and add no question
 //   tidy          commit whatever is uncommitted, then report the work since the first run truthfully
-// FAKE_ISSUE: the issue path. FAKE_STATE: a file where the first run records HEAD.
+// FAKE_ISSUE: the issue path; unset, the first *.md path in the prompt. FAKE_STATE: a file where the first run records HEAD.
+// FAKE_ACT_BY_ISSUE: JSON {"<issue path>": "<act>"} overriding FAKE_ACT for those issues (draining several).
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
 
 const argv = process.argv.slice(2);
 const resume = argv.includes("--resume");
 const sid = argv[argv.indexOf(resume ? "--resume" : "--session-id") + 1];
-const act = resume ? process.env.FAKE_ACT_RESUME : process.env.FAKE_ACT;
-const issue = process.env.FAKE_ISSUE;
+const issue = process.env.FAKE_ISSUE ?? /(\S+\.md)\b/.exec(argv[argv.indexOf("-p") + 1] ?? "")?.[1];
+const act = (resume ? undefined : JSON.parse(process.env.FAKE_ACT_BY_ISSUE ?? "{}")[issue]) ?? (resume ? process.env.FAKE_ACT_RESUME : process.env.FAKE_ACT);
 const state = process.env.FAKE_STATE;
 const g = (...a) => execFileSync("git", a, { encoding: "utf8" }).trim();
 const out = (o) => process.stdout.write(JSON.stringify({ session_id: sid, ...o }) + "\n");

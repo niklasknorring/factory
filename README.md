@@ -90,6 +90,29 @@ and so do your user-level ones.
 - `FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]'` swaps in a fake
   agent that replays `FAKE_TRANSCRIPT` (see the script's header).
 
+## Running issues one after another
+
+"Run one after another" on the Board drains the ready issues of one feature
+folder (an epic), or of the whole backlog, without you starting each run.
+
+- Before each issue the backlog is re-read from disk, so an issue that just
+  went `done` unblocks the next. Order is the normal pick order.
+- It stops when nothing in scope can run, or as soon as a run ends anything
+  but done: failed, stopped, timed out, or a preflight refusal (e.g. a dirty
+  tree). An escalation stops it too, unless you untick "Stop when an issue
+  escalates"; then it moves on to issues that don't depend on that one.
+- Optional limits: issues, dollars spent, minutes. They are checked between
+  issues; a running issue is never cut short by them (its own `timeoutSeconds`
+  and `maxBudgetUsd` still apply).
+- "Pause after this issue" lets the current run finish, then stops. "Stop run"
+  on the run page stops it now, which ends the drain as well.
+- Single runs, triage writes and pushes are refused while a drain is on.
+- API: `POST /api/targets/:name/drain` with `{ feature, maxIssues, maxCostUsd,
+  maxMinutes, stopOnEscalation }` (all optional), `POST …/drain/pause`; the
+  current or last drain is `drain` on `GET /api/targets`.
+- A drain lives in the server's memory: restarting the factory ends it (the
+  open run is closed as interrupted, as always).
+
 ## Triage on the issue page
 
 - **Triage** sets an issue's status and/or adds a dated note, committed as one

@@ -4,6 +4,8 @@ export type FactoryEvent =
   | { type: "targets-changed" }
   /** A run gained events or changed status; readers fetch events after their cursor. */
   | { type: "run-changed"; runId: string; target: string }
+  /** A drain started, moved to its next issue, was asked to pause, or stopped. */
+  | { type: "drain-changed"; target: string }
   /** A triage chat gained a message, streamed text, or finished a turn. */
   | { type: "chat-changed"; target: string; issue: string };
 

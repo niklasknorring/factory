@@ -3,6 +3,7 @@ import type { BacklogPlan } from "../../src/core/backlog.ts";
 
 export type { ChatMessageView, ChatView, CreatedView, InboxItem, IntakeDraft, IntakeInfo, IssueDetail, PushView, RunEvents, RunView, TargetView, BacklogPlan };
 export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
+export type { DrainView } from "../../src/driver/drain.ts";
 import type { Run } from "../../src/driver/trace.ts";
 import type { Tone } from "../../src/core/backlog.ts";
 export type { AgentEvent } from "../../src/driver/stream.ts";

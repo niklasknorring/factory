@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { EventBus } from "./events.ts";
 import type { LiveState, Runner } from "../driver/runner.ts";
+import type { Drainer, DrainView } from "../driver/drain.ts";
 import type { Phase, Run, RunSummary, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
 import { allowTool } from "../driver/allow.ts";
@@ -20,6 +21,7 @@ import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
 import type { FactoryConfig } from "./config.ts";
 import { knownStatuses, loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
+import type { DrainOptions } from "../core/drain.ts";
 import type { Target } from "./config.ts";
 
 export type ContractView = { state: "valid" } | { state: "missing" } | { state: "invalid"; errors: string[] };
@@ -35,6 +37,8 @@ export type TargetView = {
   pushable?: boolean;
   /** A push is in progress. */
   pushing?: boolean;
+  /** The running drain, or the last one since the server started. */
+  drain?: DrainView;
 };
 
 export type RunView = { run: Run; phases: Phase[]; gates: StoredGate[]; live: LiveState | null };
@@ -52,6 +56,7 @@ export type LoopTools = { allowedTools: string[]; disallowedTools: string[] };
 export type AppDeps = {
   bus?: EventBus;
   runner?: Runner;
+  drainer?: Drainer;
   trace?: TraceStore;
   chat?: { service: ChatService; store: ChatStore };
   today?: () => string;
@@ -99,14 +104,14 @@ function isoToday(): string {
 }
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, trace, chat, today = isoToday }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
   // A push owns the working tree while it fetches, rebases and gates; nothing else may write then.
   const pushing = new Set<string>();
   const lastPush = new Map<string, PushResult>();
-  const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name);
+  const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name) || !!drainer?.isActive(name);
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
@@ -119,6 +124,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
         const s = loadContract(t.path);
         const contract: ContractView = s.state === "invalid" ? { state: "invalid", errors: s.errors } : { state: s.state };
         const active = trace?.activeRun(t.name);
+        const drain = drainer?.view(t.name);
         return {
           name: t.name,
           path: t.path,
@@ -127,6 +133,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
           ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}),
           ...(s.state === "valid" && s.contract.push ? { pushable: true } : {}),
           ...(pushing.has(t.name) ? { pushing: true } : {}),
+          ...(drain ? { drain } : {}),
         };
       }),
     ),
@@ -162,11 +169,35 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
     if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
     if (issue.pick.state !== "pickable") return c.json({ errors: [`${issue.path} can't run now (${issue.pick.state})`] }, 409);
     if (pushing.has(b.target.name)) return c.json({ errors: ["a push is in progress on this target; run when it is over"] }, 409);
+    if (drainer?.isActive(b.target.name)) return c.json({ errors: ["a drain is running on this target; pause it first"] }, 409);
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
     const started = await runner.start({ target: b.target, contract: contract.contract, issue });
     if (!started.ok) return c.json({ errors: started.reasons, dirty: started.dirty, run: started.run }, 409);
     return c.json({ run: started.run }, 201);
+  });
+
+  // Drain: run pickable issues one after another, optionally only one feature's.
+  app.post("/api/targets/:name/drain", async (c) => {
+    if (!drainer) return c.json({ errors: ["this server was started without a drainer"] }, 503);
+    const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
+    const options = drainOptionsOf(body);
+    if (!options.ok) return c.json({ errors: options.errors }, 400);
+    const b = backlogOf(c.req.param("name"));
+    if (!b.ok) return c.json({ errors: b.errors }, b.status);
+    const { feature } = options.options;
+    if (feature !== null && !b.plan.issues.some((i) => i.feature === feature)) {
+      return c.json({ errors: [`"${feature}" is not a feature in ${b.target.name}'s backlog`] }, 404);
+    }
+    if (pushing.has(b.target.name)) return c.json({ errors: ["a push is in progress on this target; drain when it is over"] }, 409);
+    const started = drainer.start(b.target, options.options);
+    if (!started.ok) return c.json({ errors: started.reasons }, 409);
+    return c.json({ drain: started.drain }, 201);
+  });
+
+  app.post("/api/targets/:name/drain/pause", (c) => {
+    if (!drainer?.pause(c.req.param("name"))) return c.json({ errors: ["no drain is running on this target"] }, 409);
+    return c.json({ drain: drainer.view(c.req.param("name")) });
   });
 
   // What a loop may do without asking, for the run page's Allow buttons.
@@ -360,6 +391,7 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
   const runFirst = async (name: string, files: string[]): Promise<Pick<CreatedView, "run" | "runRefused">> => {
     if (!runner) return { runRefused: ["this server was started without a runner"] };
     if (pushing.has(name)) return { runRefused: ["a push is in progress on this target"] };
+    if (drainer?.isActive(name)) return { runRefused: ["a drain is running on this target"] };
     const b = backlogOf(name);
     if (!b.ok) return { runRefused: b.errors };
     const issue = files.map((f) => b.plan.issues.find((i) => i.path === f)).find((i) => i?.pick.state === "pickable");
@@ -606,4 +638,32 @@ export function createApp(config: FactoryConfig, { bus, runner, trace, chat, tod
   );
 
   return app;
+}
+
+type DrainOptionsResult = { ok: true; options: DrainOptions } | { ok: false; errors: string[] };
+
+/** A drain request's body: every field optional; limits are positive numbers or absent/null for none. */
+function drainOptionsOf(body: Record<string, unknown>): DrainOptionsResult {
+  const errors: string[] = [];
+  const limit = (key: string): number | null => {
+    const v = body[key];
+    if (v === undefined || v === null) return null;
+    if (typeof v !== "number" || !Number.isFinite(v) || v <= 0) {
+      errors.push(`${key} must be a positive number, or null for no limit`);
+      return null;
+    }
+    return v;
+  };
+  const feature = body.feature ?? null;
+  if (feature !== null && (typeof feature !== "string" || feature === "")) errors.push("feature must be a folder name, or null for all");
+  const stop = body.stopOnEscalation ?? true;
+  if (typeof stop !== "boolean") errors.push("stopOnEscalation must be true or false");
+  const options: DrainOptions = {
+    feature: typeof feature === "string" ? feature : null,
+    maxIssues: limit("maxIssues"),
+    maxCostUsd: limit("maxCostUsd"),
+    maxMinutes: limit("maxMinutes"),
+    stopOnEscalation: stop !== false,
+  };
+  return errors.length ? { ok: false, errors } : { ok: true, options };
 }

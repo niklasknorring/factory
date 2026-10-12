@@ -1694,3 +1694,102 @@ kbd {
   font-size: var(--step--1);
   white-space: pre-wrap;
 }
+
+/* Board: run ready issues one after another. */
+.drain {
+  max-width: 44rem;
+  margin-bottom: calc(var(--space) * 4);
+}
+
+.drain h3 {
+  margin: 0 0 var(--space);
+  font-size: var(--step-0);
+  font-weight: 600;
+}
+
+.drain-form {
+  display: grid;
+  gap: var(--space);
+  justify-items: start;
+}
+
+.drain-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+  align-items: center;
+}
+
+.drain-limits {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--space) * 2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.drain-limits legend {
+  padding: 0 0 4px;
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.drain-limits input {
+  width: 5rem;
+}
+
+.drain-field select,
+.drain-limits input {
+  padding: 4px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.drain-check {
+  display: flex;
+  gap: var(--space);
+  align-items: center;
+}
+
+.drain-line {
+  display: flex;
+  gap: var(--space);
+  align-items: baseline;
+  margin: 0 0 var(--space);
+}
+
+.drain-line .lamp {
+  flex: none;
+  align-self: center;
+}
+
+.drain-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: calc(var(--space) * 1.5);
+  align-items: center;
+  margin: 0;
+}
+
+.drain-actions .hint {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.drain-last {
+  margin-top: var(--space);
+}
+
+.drain-runs {
+  margin: 0;
+  padding-left: calc(var(--space) * 3);
+  font-size: var(--step--1);
+}
+
+.drain-status {
+  color: var(--ink-soft);
+}

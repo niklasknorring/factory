@@ -30,7 +30,7 @@ export function App() {
     if (e.type === "resync" || intake || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
       setChatSignal((n) => n + 1);
     }
-    if (e.type === "resync" || e.type === "run-changed") {
+    if (e.type === "resync" || e.type === "run-changed" || e.type === "drain-changed") {
       setRunSignal((n) => n + 1);
       setTargetsVersion((v) => v + 1);
     }

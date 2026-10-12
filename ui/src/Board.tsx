@@ -2,6 +2,8 @@ import { fmtList, fmtNumber, statusLabel, waitingOrder, type BacklogPlan, type P
 import { Lamp } from "./Lamp.tsx";
 import { linkTo, type Place } from "./nav.ts";
 import { RunButton } from "./RunButton.tsx";
+import { DrainPanel } from "./DrainPanel.tsx";
+import type { DrainView } from "./api.ts";
 
 type Go = (p: Place) => void;
 
@@ -11,6 +13,7 @@ export function Board({
   go,
   canRun,
   running,
+  drain,
 }: {
   target: string;
   plan: BacklogPlan;
@@ -18,6 +21,8 @@ export function Board({
   canRun: boolean;
   /** The issue a run is working on now, if any. */
   running: string | null;
+  /** The running drain, or the last one. */
+  drain: DrainView | null;
 }) {
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   const order = waitingOrder(plan, running);
@@ -52,6 +57,8 @@ export function Board({
           </ol>
         )}
       </section>
+
+      <DrainPanel target={target} plan={plan} drain={drain} canStart={canRun} go={go} />
 
       <div className="lanes">
         {plan.lanes.map((lane) => (
