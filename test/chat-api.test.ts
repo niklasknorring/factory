@@ -69,6 +69,7 @@ test("two messages share one session; the transcript survives a restart", async 
   const sid = first[first.indexOf("--session-id") + 1]!;
   assert.match(first[first.indexOf("-p") + 1]!, /triage chat[\s\S]*06-review-copy\.md[\s\S]*The owner says:\n\nIs the copy done\?$/);
   assert.ok(first.includes("--disallowedTools") && first.includes("Write"));
+  assert.ok(first.includes("WebFetch") && first.includes("WebSearch"), "the chat can read docs the owner links");
   assert.equal(c.session(), "chat", "the target's hooks can tell a chat turn from a run");
 
   assert.equal((await c.say("Only the review screens.")).status, 202);

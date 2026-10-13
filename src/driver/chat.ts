@@ -17,8 +17,8 @@ import { parseStreamLine } from "./stream.ts";
 export type ChatLive = { startedAt: string; activity: string[]; text: string };
 
 /**
- * The triage chat never writes: it may read and run read-only commands. Claude Code refuses the
- * rest headless. Settings are limited to the target's project files, so the owner's own hooks and
+ * The triage chat never writes: it may read, run read-only commands and look things up on the web
+ * (docs the owner links, API references). Claude Code refuses the rest headless. Settings are limited to the target's project files, so the owner's own hooks and
  * plugins don't load into every turn.
  */
 export const CHAT_FLAGS = [
@@ -29,6 +29,9 @@ export const CHAT_FLAGS = [
   "Write",
   "MultiEdit",
   "NotebookEdit",
+  "--allowedTools",
+  "WebFetch",
+  "WebSearch",
   "--setting-sources",
   "project,local",
   // No MCP servers (claude.ai connectors included): the chat needs the repo, nothing else.
