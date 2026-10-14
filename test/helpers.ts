@@ -54,3 +54,28 @@ export function pidAlive(pid: number): boolean {
     return false;
   }
 }
+
+/** Change a gitTarget's contract and commit it, so preflight still sees a clean tree. */
+export function editContract(dir: string, edit: (c: any) => void) {
+  const file = join(dir, "factory.config.json");
+  const c = JSON.parse(readFileSync(file, "utf8"));
+  edit(c);
+  writeFileSync(file, JSON.stringify(c, null, 2));
+  execFileSync("git", ["commit", "-qam", "contract"], { cwd: dir, stdio: "pipe" });
+}
+
+/** A Copilot CLI JSON stream (shapes from 1.0.61) whose final reply is `reply`. */
+export function copilotTranscript(dir: string, reply: string, sessionId = "11111111-1111-4111-8111-111111111111"): string {
+  const file = join(dir, `copilot-${Math.random().toString(36).slice(2)}.jsonl`);
+  const lines = [
+    { type: "session.tools_updated", data: { model: "claude-haiku-4.5" } },
+    { type: "assistant.turn_start", data: { turnId: "0" } },
+    { type: "assistant.message", data: { content: "", toolRequests: [{ toolCallId: "c1", name: "view", arguments: { path: "README.md" } }] } },
+    { type: "tool.execution_complete", data: { toolCallId: "c1", success: true, result: { content: "# Readme" } } },
+    { type: "assistant.turn_start", data: { turnId: "1" } },
+    { type: "assistant.message", data: { content: reply, toolRequests: [] } },
+    { type: "result", sessionId, exitCode: 0, usage: { premiumRequests: 0.33, sessionDurationMs: 1200 } },
+  ];
+  writeFileSync(file, lines.map((l) => JSON.stringify(l)).join("\n") + "\n");
+  return file;
+}

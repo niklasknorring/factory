@@ -1,4 +1,5 @@
 import type { BacklogPlan } from "./backlog.ts";
+import { usageTotals, type Usage } from "./usage.ts";
 
 /**
  * Draining runs pickable issues one after another, in pick order, until something says stop.
@@ -9,13 +10,16 @@ export type DrainOptions = {
   /** Only issues in this feature folder (an epic); null drains the whole backlog. */
   feature: string | null;
   maxIssues: number | null;
+  /** Counts only runs whose agent reports dollars (Claude Code). */
   maxCostUsd: number | null;
+  /** Counts only runs whose agent reports premium requests (Copilot CLI). */
+  maxPremiumRequests: number | null;
   maxMinutes: number | null;
   /** Stop when a run ends escalated. Anything else that isn't done always stops. */
   stopOnEscalation: boolean;
 };
 
-export type DrainedRun = { issue: string; runId: string; status: string; costUsd: number | null };
+export type DrainedRun = { issue: string; runId: string; status: string; usage: Usage | null };
 
 export type DrainSoFar = {
   runs: DrainedRun[];
@@ -26,7 +30,10 @@ export type DrainSoFar = {
 
 export type DrainStep = { do: "run"; issue: string } | { do: "stop"; reason: string };
 
-export const drainCost = (runs: DrainedRun[]) => runs.reduce((sum, r) => sum + (r.costUsd ?? 0), 0);
+/** What the drain used so far, one total per unit: dollars and premium requests are never added. */
+export const drainUsage = (runs: DrainedRun[]): Usage[] => usageTotals(runs.map((r) => r.usage));
+
+const spent = (runs: DrainedRun[], unit: Usage["unit"]) => drainUsage(runs).find((u) => u.unit === unit)?.amount ?? 0;
 
 export function nextDrainStep(plan: Pick<BacklogPlan, "issues" | "pickOrder">, o: DrainOptions, s: DrainSoFar, now: number): DrainStep {
   const last = s.runs.at(-1);
@@ -36,7 +43,10 @@ export function nextDrainStep(plan: Pick<BacklogPlan, "issues" | "pickOrder">, o
   }
   if (s.pauseRequested) return { do: "stop", reason: "paused" };
   if (o.maxIssues !== null && s.runs.length >= o.maxIssues) return { do: "stop", reason: `reached the limit of ${o.maxIssues} issues` };
-  if (o.maxCostUsd !== null && drainCost(s.runs) >= o.maxCostUsd) return { do: "stop", reason: `reached the cost limit of $${o.maxCostUsd}` };
+  if (o.maxCostUsd !== null && spent(s.runs, "usd") >= o.maxCostUsd) return { do: "stop", reason: `reached the cost limit of $${o.maxCostUsd}` };
+  if (o.maxPremiumRequests !== null && spent(s.runs, "premium-requests") >= o.maxPremiumRequests) {
+    return { do: "stop", reason: `reached the limit of ${o.maxPremiumRequests} premium requests` };
+  }
   if (o.maxMinutes !== null && now - s.startedAt >= o.maxMinutes * 60_000) {
     return { do: "stop", reason: `reached the time limit of ${o.maxMinutes} min` };
   }

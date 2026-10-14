@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { agentFor } from "../agents/registry.ts";
+import type { AgentAdapter } from "../agents/types.ts";
 import type { EventBus } from "../server/events.ts";
 import { coalesce } from "../server/events.ts";
 import { knownStatuses, type TargetContract } from "../core/contract.ts";
@@ -11,32 +13,10 @@ import { withImages, type PastedImage } from "../core/chat-images.ts";
 import type { ChatMessage, ChatStore } from "./chat-store.ts";
 import type { AgentProcess, Executor } from "./executor.ts";
 import { dirtyFiles, git } from "./git.ts";
-import { parseStreamLine } from "./stream.ts";
+import { addUsage, type Usage } from "../core/usage.ts";
 
 /** What a turn in progress has done so far, for the page. Lives in memory only. */
 export type ChatLive = { startedAt: string; activity: string[]; text: string };
-
-/**
- * The triage chat never writes: it may read, run read-only commands and look things up on the web
- * (docs the owner links, API references). Claude Code refuses the rest headless. Settings are limited to the target's project files, so the owner's own hooks and
- * plugins don't load into every turn.
- */
-export const CHAT_FLAGS = [
-  "--permission-mode",
-  "default",
-  "--disallowedTools",
-  "Edit",
-  "Write",
-  "MultiEdit",
-  "NotebookEdit",
-  "--allowedTools",
-  "WebFetch",
-  "WebSearch",
-  "--setting-sources",
-  "project,local",
-  // No MCP servers (claude.ai connectors included): the chat needs the repo, nothing else.
-  "--strict-mcp-config",
-];
 
 const MAX_ACTIVITY = 30;
 
@@ -151,7 +131,7 @@ export class ChatService {
   send(target: { name: string; path: string }, contract: TargetContract, issue: string, text: string, images: PastedImage[] = []): SendResult {
     const file = join(target.path, issue);
     if (!existsSync(file)) return { ok: false, error: `${issue} does not exist` };
-    return this.#begin(target, issue, text, images, {
+    return this.#begin(target, agentFor(contract.chatAgent), issue, text, images, {
       first: (t) => firstPrompt(issue, contract, t),
       hash: () => hashText(readFileSync(file, "utf8")),
       changedNote: `[${issue} changed since your last reply (the owner may have applied a proposal). Re-read it before proposing.]`,
@@ -167,11 +147,12 @@ export class ChatService {
     text: string,
     images: PastedImage[] = [],
   ): SendResult {
-    return this.#begin(target, intakeKey(draft), text, images, { first: (t) => intakePrompt(contract, issues, t), hash: null, changedNote: "" });
+    return this.#begin(target, agentFor(contract.chatAgent), intakeKey(draft), text, images, { first: (t) => intakePrompt(contract, issues, t), hash: null, changedNote: "" });
   }
 
   #begin(
     target: { name: string; path: string },
+    agent: AgentAdapter,
     chatKey: string,
     text: string,
     images: PastedImage[],
@@ -191,10 +172,10 @@ export class ChatService {
       mkdirSync(imagesDir!, { recursive: true });
       images.forEach((i, n) => writeFileSync(join(imagesDir!, names[n]!), i.data));
     }
-    store.add({ target: target.name, issue: chatKey, role: "owner", text, images: names, issueHash: null, costUsd: null, error: null, warning: null });
+    store.add({ target: target.name, issue: chatKey, role: "owner", text, images: names, issueHash: null, usage: null, error: null, warning: null });
     this.#changed(target.name, chatKey);
-    const said = withImages(text, names.map((n) => join(imagesDir!, n)));
-    void this.#turn(target, chatKey, said, prompts, turn).finally(() => {
+    const paths = names.map((n) => join(imagesDir!, n));
+    void this.#turn(target, agent, chatKey, withImages(text, paths), paths, prompts, turn).finally(() => {
       this.#live.delete(k);
       this.#changed(target.name, chatKey);
     });
@@ -203,14 +184,18 @@ export class ChatService {
 
   async #turn(
     target: { name: string; path: string },
+    agent: AgentAdapter,
     issue: string,
     text: string,
+    attachments: string[],
     prompts: { first: (text: string) => string; hash: (() => string) | null; changedNote: string },
     turn: { live: ChatLive; proc: AgentProcess | null; stopped: boolean },
   ) {
     const { store, executor, timeoutMs = 15 * 60_000 } = this.deps;
     const issueHash = prompts.hash ? prompts.hash() : null;
-    const existing = store.session(target.name, issue);
+    // A session only continues in the agent that started it; another agent starts over with the first prompt.
+    const saved = store.session(target.name, issue);
+    const existing = saved?.agent === agent.name ? saved.sessionId : null;
     const sessionId = existing ?? randomUUID();
     let prompt = text;
     if (!existing) prompt = prompts.first(text);
@@ -219,11 +204,12 @@ export class ChatService {
     }
     const before = await dirtyFiles(target.path);
     const changed = coalesce(() => this.#changed(target.name, issue), 150);
-    let result: { text: string; costUsd: number | null; ok: boolean; subtype: string } | null = null;
+    let result: { text: string; usage: Usage | null; ok: boolean; subtype: string } | null = null;
     let started = false;
     // The images folder is readable in every turn, so the agent can look back at earlier screenshots.
-    const flags = this.deps.imagesDir ? [...CHAT_FLAGS, "--add-dir", this.deps.imagesDir] : CHAT_FLAGS;
-    const proc = executor.start({ cwd: target.path, prompt, sessionId, resume: !!existing, flags, session: "chat" });
+    const flags = agent.chatFlags({ readDirs: this.deps.imagesDir ? [this.deps.imagesDir] : [] });
+    const proc = executor.start({ agent, cwd: target.path, prompt, sessionId, resume: !!existing, flags, attachments, session: "chat" });
+    const parse = agent.parser(sessionId);
     turn.proc = proc;
     const timer = setTimeout(() => {
       turn.stopped = true;
@@ -232,17 +218,17 @@ export class ChatService {
     timer.unref();
 
     for await (const line of proc.lines) {
-      for (const e of parseStreamLine(line)) {
+      for (const e of parse(line)) {
         if (e.kind === "init" && !started) {
           started = true;
-          // The session exists in Claude Code from here on; later turns resume it.
-          if (!existing) store.saveSession(target.name, issue, sessionId);
+          // The session exists in the agent from here on; later turns resume it.
+          if (!existing) store.saveSession(target.name, issue, sessionId, agent.name);
         } else if (e.kind === "tool_use") {
           turn.live.activity = [...turn.live.activity, `${e.name}: ${e.summary.split("\n")[0]}`].slice(-MAX_ACTIVITY);
         } else if (e.kind === "text") {
           turn.live.text = turn.live.text ? `${turn.live.text}\n\n${e.text}` : e.text;
         } else if (e.kind === "result") {
-          result = { text: e.text, costUsd: e.costUsd, ok: e.ok, subtype: e.subtype };
+          result = { text: e.text, usage: addUsage(null, e.usage), ok: e.ok, subtype: e.subtype };
         }
         changed();
       }
@@ -267,7 +253,7 @@ export class ChatService {
       role: "agent",
       text: (r?.text || turn.live.text).trim(),
       issueHash,
-      costUsd: r?.costUsd ?? null,
+      usage: r?.usage ?? null,
       error,
       warning: touched.length ? `The agent changed files, which it must not do in a chat: ${touched.join(", ")}. They were left as they are.` : null,
     });

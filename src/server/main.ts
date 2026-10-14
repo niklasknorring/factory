@@ -6,6 +6,7 @@ import { createApp } from "./app.ts";
 import { loadConfig } from "./config.ts";
 import { EventBus } from "./events.ts";
 import { watchTarget } from "./watch.ts";
+import { agentNames } from "../agents/registry.ts";
 import { localExecutor } from "../driver/executor.ts";
 import { Runner } from "../driver/runner.ts";
 import { Drainer } from "../driver/drain.ts";
@@ -30,9 +31,13 @@ for (const t of config.targets) watchTarget(t, bus);
 const trace = new TraceStore(config.dataDir);
 const interrupted = trace.closeInterrupted();
 if (interrupted) console.log(`closed ${interrupted} run(s) left open by a previous factory process`);
-// FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]' swaps the agent for a fake.
-const command = process.env.FACTORY_CLAUDE ? (JSON.parse(process.env.FACTORY_CLAUDE) as string[]) : ["claude"];
-const executor = localExecutor(command);
+// FACTORY_<AGENT>, e.g. FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]', swaps that agent for a fake.
+const commands = { ...config.agents };
+for (const name of agentNames()) {
+  const env = process.env[`FACTORY_${name.toUpperCase()}`];
+  if (env) commands[name] = JSON.parse(env) as string[];
+}
+const executor = localExecutor(commands);
 const runner = new Runner({ trace, executor, bus });
 const drainer = new Drainer({ runner, bus });
 const chatStore = new ChatStore(trace.db);

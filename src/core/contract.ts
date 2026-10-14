@@ -1,32 +1,35 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { agentFor, agentNames, DEFAULT_AGENT } from "../agents/registry.ts";
 
 export const CONTRACT_FILE = "factory.config.json";
 
 export type LoopSpec = {
+  /** Which coding agent runs the loop: "claude" (default) or "copilot". Options below are checked by that agent. */
+  agent: string;
   command: string;
   gate: string;
   /** The whole run, agent start to last check, must finish within this. */
   timeoutSeconds: number;
+  /** Claude only: passed to `--max-budget-usd`. */
   maxBudgetUsd?: number;
   /** Agent silence after which the UI flags the run as possibly stalled. Default 600. */
   stallSeconds: number;
-  /** Passed to `--permission-mode`. bypassPermissions is refused: the factory never turns checks off. */
+  /** Claude only: passed to `--permission-mode`. bypassPermissions is refused: the factory never turns checks off. */
   permissionMode?: string;
-  /** Passed to `--allowedTools` / `--disallowedTools`, e.g. "Bash(npm run *)". */
+  /**
+   * In the agent's own pattern syntax. Claude: `--allowedTools` / `--disallowedTools`, e.g. "Bash(npm run *)".
+   * Copilot: `--allow-tool` / `--deny-tool`, e.g. "shell(npm run:*)".
+   */
   allowedTools?: string[];
   disallowedTools?: string[];
-  /** Passed to `--setting-sources`; ["project", "local"] keeps the owner's user-level hooks and plugins out. */
+  /** Claude only: passed to `--setting-sources`; ["project", "local"] keeps the owner's user-level hooks and plugins out. */
   settingSources?: string[];
   /** Passed to `--model`, e.g. "sonnet" or a full model id. Unset: the CLI's default model. */
   model?: string;
-  /** Passed to `--effort`. Unset: the CLI's default effort. */
+  /** Passed to `--effort`; the agent decides which levels exist. Unset: the CLI's default effort. */
   effort?: string;
 };
-
-const PERMISSION_MODES = ["acceptEdits", "auto", "default", "dontAsk", "manual", "plan"];
-const SETTING_SOURCES = ["user", "project", "local"];
-const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
@@ -50,6 +53,8 @@ export type TargetContract = {
   comments: string;
   acceptance: string;
   loops: Record<string, LoopSpec>;
+  /** The agent for triage and intake chats. Unset: the `issue` loop's agent (or the first loop's). */
+  chatAgent: string;
   branch: string;
   backlogCommitPrefix: string;
   /** Opt-in: the factory may push `branch` to this remote, after `gate` passes when set. */
@@ -155,6 +160,9 @@ export function parseContract(text: string): ContractResult {
         errors.push(`${at} must be an object`);
         continue;
       }
+      const agent = l.agent ?? DEFAULT_AGENT;
+      const knownAgent = typeof agent === "string" && agentNames().includes(agent);
+      if (!knownAgent) errors.push(`${at}.agent must be one of ${agentNames().join(", ")}, got ${JSON.stringify(agent)}`);
       const command = str(l.command, `${at}.command`);
       if (command !== "" && !command.includes("{path}")) errors.push(`${at}.command must contain {path}`);
       const t = l.timeoutSeconds;
@@ -168,24 +176,22 @@ export function parseContract(text: string): ContractResult {
       const stall = l.stallSeconds ?? 600;
       if (typeof stall !== "number" || !(stall > 0)) errors.push(`${at}.stallSeconds must be a positive number`);
       const mode = l.permissionMode;
-      if (mode !== undefined && (typeof mode !== "string" || !PERMISSION_MODES.includes(mode))) {
-        errors.push(`${at}.permissionMode must be one of ${PERMISSION_MODES.join(", ")} (bypassPermissions is not allowed)`);
-      }
+      if (mode !== undefined && (typeof mode !== "string" || mode === "")) errors.push(`${at}.permissionMode must be a non-empty string`);
       const allowed = strList(l.allowedTools, `${at}.allowedTools`, false);
       const disallowed = strList(l.disallowedTools, `${at}.disallowedTools`, false);
       const sources = strList(l.settingSources, `${at}.settingSources`, false);
-      for (const src of sources) {
-        if (!SETTING_SOURCES.includes(src)) errors.push(`${at}.settingSources: "${src}" is not one of ${SETTING_SOURCES.join(", ")}`);
+      // Every value becomes a CLI argument; one that starts with "-" would be read as a flag.
+      for (const [field, list] of [["allowedTools", allowed], ["disallowedTools", disallowed], ["settingSources", sources]] as const) {
+        for (const v of list) if (v.startsWith("-")) errors.push(`${at}.${field}: "${v}" must not start with "-"`);
       }
       const model = l.model;
-      if (model !== undefined && (typeof model !== "string" || model.trim() === "")) {
-        errors.push(`${at}.model must be a non-empty string`);
+      if (model !== undefined && (typeof model !== "string" || model.trim() === "" || model.startsWith("-"))) {
+        errors.push(`${at}.model must be a non-empty string that doesn't start with "-"`);
       }
       const effort = l.effort;
-      if (effort !== undefined && (typeof effort !== "string" || !EFFORTS.includes(effort))) {
-        errors.push(`${at}.effort must be one of ${EFFORTS.join(", ")}`);
-      }
-      loops[name] = {
+      if (effort !== undefined && (typeof effort !== "string" || effort === "")) errors.push(`${at}.effort must be a non-empty string`);
+      const loop: LoopSpec = {
+        agent: agent as string,
         command,
         gate: str(l.gate, `${at}.gate`),
         timeoutSeconds: t as number,
@@ -198,7 +204,15 @@ export function parseContract(text: string): ContractResult {
         ...(typeof model === "string" ? { model } : {}),
         ...(typeof effort === "string" ? { effort } : {}),
       };
+      if (knownAgent) errors.push(...agentFor(loop.agent).checkLoop(loop, at));
+      loops[name] = loop;
     }
+  }
+
+  const fallback = loops.issue?.agent ?? Object.values(loops)[0]?.agent ?? DEFAULT_AGENT;
+  const chatAgent = raw.chatAgent ?? fallback;
+  if (typeof chatAgent !== "string" || !agentNames().includes(chatAgent)) {
+    errors.push(`chatAgent must be one of ${agentNames().join(", ")}, got ${JSON.stringify(chatAgent)}`);
   }
 
   const branch = str(raw.branch, "branch");
@@ -217,7 +231,7 @@ export function parseContract(text: string): ContractResult {
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
-    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, branch, backlogCommitPrefix, ...(push ? { push } : {}) },
+    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, backlogCommitPrefix, ...(push ? { push } : {}) },
   };
 }
 
@@ -236,20 +250,6 @@ export function loadContract(targetPath: string): ContractState {
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
-}
-
-/** The `claude` flags a loop adds to every run (agent and correction). */
-export function agentFlags(loop: LoopSpec): string[] {
-  const f: string[] = [];
-  if (loop.maxBudgetUsd !== undefined) f.push("--max-budget-usd", String(loop.maxBudgetUsd));
-  if (loop.permissionMode) f.push("--permission-mode", loop.permissionMode);
-  // One argument per tool: names like "Bash(npm run *)" contain spaces.
-  if (loop.allowedTools?.length) f.push("--allowedTools", ...loop.allowedTools);
-  if (loop.disallowedTools?.length) f.push("--disallowedTools", ...loop.disallowedTools);
-  if (loop.settingSources?.length) f.push("--setting-sources", loop.settingSources.join(","));
-  if (loop.model) f.push("--model", loop.model);
-  if (loop.effort) f.push("--effort", loop.effort);
-  return f;
 }
 
 /** Every status the contract names, in the order a person triaging would reach for them. */

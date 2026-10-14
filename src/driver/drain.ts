@@ -1,6 +1,7 @@
 import { planBacklog, readBacklog } from "../core/backlog.ts";
 import { loadContract } from "../core/contract.ts";
-import { drainCost, drainRemaining, nextDrainStep, type DrainedRun, type DrainOptions } from "../core/drain.ts";
+import { drainRemaining, drainUsage, nextDrainStep, type DrainedRun, type DrainOptions } from "../core/drain.ts";
+import type { Usage } from "../core/usage.ts";
 import type { Target } from "../server/config.ts";
 import type { EventBus } from "../server/events.ts";
 import type { Runner } from "./runner.ts";
@@ -12,7 +13,8 @@ export type DrainView = {
   startedAt: string;
   endedAt: string | null;
   runs: DrainedRun[];
-  costUsd: number;
+  /** One total per unit (dollars, premium requests). */
+  usage: Usage[];
   /** The run working now, if any. */
   currentRun: string | null;
   /** Ready issues in scope, as of the last look at the backlog. */
@@ -61,7 +63,7 @@ export class Drainer {
       startedAt: new Date(d.startedAt).toISOString(),
       endedAt: d.endedAt === null ? null : new Date(d.endedAt).toISOString(),
       runs: d.runs,
-      costUsd: drainCost(d.runs),
+      usage: drainUsage(d.runs),
       currentRun: d.currentRun,
       remaining: d.remaining,
       stopReason: d.stopReason,
@@ -122,14 +124,14 @@ export class Drainer {
       const started = await this.deps.runner.start({ target: d.target, contract: s.contract, issue });
       if (!started.ok) {
         // A preflight refusal is recorded as a failed run; keep it in the tally so the page can link to it.
-        if (started.run) d.runs.push({ issue: issue.path, runId: started.run.id, status: started.run.status, costUsd: null });
+        if (started.run) d.runs.push({ issue: issue.path, runId: started.run.id, status: started.run.status, usage: null });
         return this.#stop(d, `${issue.path} was not started: ${started.reasons.join("; ")}`);
       }
       d.currentRun = started.run.id;
       this.#changed(d);
       const run = await started.finished;
       d.currentRun = null;
-      d.runs.push({ issue: issue.path, runId: run.id, status: run.status, costUsd: run.costUsd });
+      d.runs.push({ issue: issue.path, runId: run.id, status: run.status, usage: run.usage });
       this.#changed(d);
     }
   }

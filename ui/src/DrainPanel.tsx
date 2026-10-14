@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fmtCost, post, type BacklogPlan, type DrainView } from "./api.ts";
+import { agentUsageUnit, fmtUsage, post, type BacklogPlan, type DrainView } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -13,12 +13,15 @@ export function DrainPanel({
   target,
   plan,
   drain,
+  agent,
   canStart,
   go,
 }: {
   target: string;
   plan: BacklogPlan;
   drain: DrainView | null;
+  /** The issue loop's agent: the spending limit is in its unit. */
+  agent: string;
   canStart: boolean;
   go: (p: Place) => void;
 }) {
@@ -26,7 +29,7 @@ export function DrainPanel({
   return (
     <section className="drain" aria-labelledby="drain-title">
       <h3 id="drain-title">Run one after another</h3>
-      {active ? <Progress target={target} drain={drain} go={go} /> : canStart && <DrainForm target={target} plan={plan} />}
+      {active ? <Progress target={target} drain={drain} go={go} /> : canStart && <DrainForm target={target} plan={plan} agent={agent} />}
       {drain && drain.state === "stopped" && <LastDrain target={target} drain={drain} go={go} />}
     </section>
   );
@@ -42,7 +45,8 @@ const shortPaths = (text: string) => text.replace(/\S+\/([^/\s]+\.md)/g, "$1");
 function tally(d: DrainView) {
   const done = d.runs.filter((r) => r.status === "done").length;
   const escalated = d.runs.filter((r) => r.status === "escalated").length;
-  return `${done} done, ${escalated} escalated, ${d.remaining} still ready, ${fmtCost(d.costUsd)} spent`;
+  const spent = d.usage.length ? d.usage.map(fmtUsage).join(" and ") : "nothing";
+  return `${done} done, ${escalated} escalated, ${d.remaining} still ready, ${spent} spent`;
 }
 
 function Progress({ target, drain, go }: { target: string; drain: DrainView; go: (p: Place) => void }) {
@@ -102,7 +106,8 @@ function LastDrain({ target, drain, go }: { target: string; drain: DrainView; go
   );
 }
 
-function DrainForm({ target, plan }: { target: string; plan: BacklogPlan }) {
+function DrainForm({ target, plan, agent }: { target: string; plan: BacklogPlan; agent: string }) {
+  const usd = agentUsageUnit(agent) === "usd";
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   // Features with something that can run now, in pick order; the first is the default.
   const features = [...new Set(plan.pickOrder.map((p) => byPath.get(p)!.feature))];
@@ -111,6 +116,7 @@ function DrainForm({ target, plan }: { target: string; plan: BacklogPlan }) {
   const [feature, setFeature] = useState(features[0] ?? ALL);
   const [maxIssues, setMaxIssues] = useState("");
   const [maxCost, setMaxCost] = useState("");
+  const [maxRequests, setMaxRequests] = useState("");
   const [maxMinutes, setMaxMinutes] = useState("");
   const [stopOnEscalation, setStopOnEscalation] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -129,7 +135,8 @@ function DrainForm({ target, plan }: { target: string; plan: BacklogPlan }) {
     const r = await post(`/api/targets/${encodeURIComponent(target)}/drain`, {
       feature: feature === ALL ? null : feature,
       maxIssues: limit(maxIssues),
-      maxCostUsd: limit(maxCost),
+      maxCostUsd: usd ? limit(maxCost) : null,
+      maxPremiumRequests: usd ? null : limit(maxRequests),
       maxMinutes: limit(maxMinutes),
       stopOnEscalation,
     });
@@ -162,9 +169,16 @@ function DrainForm({ target, plan }: { target: string; plan: BacklogPlan }) {
         <label>
           <input type="number" min="1" step="1" inputMode="numeric" value={maxIssues} onChange={(e) => setMaxIssues(e.target.value)} /> issues
         </label>
-        <label>
-          $ <input type="number" min="0.01" step="0.01" inputMode="decimal" value={maxCost} onChange={(e) => setMaxCost(e.target.value)} /> spent
-        </label>
+        {usd ? (
+          <label>
+            $ <input type="number" min="0.01" step="0.01" inputMode="decimal" value={maxCost} onChange={(e) => setMaxCost(e.target.value)} /> spent
+          </label>
+        ) : (
+          <label>
+            <input type="number" min="0.01" step="0.01" inputMode="decimal" value={maxRequests} onChange={(e) => setMaxRequests(e.target.value)} /> premium
+            requests
+          </label>
+        )}
         <label>
           <input type="number" min="1" step="1" inputMode="numeric" value={maxMinutes} onChange={(e) => setMaxMinutes(e.target.value)} /> minutes
         </label>

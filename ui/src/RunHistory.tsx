@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fmtCost, fmtDuration, load, runStatusView, type BacklogPlan, type Load, type RunSummary } from "./api.ts";
+import { agentLabel, fmtDuration, fmtUsage, load, runStatusView, type BacklogPlan, type Load, type RunSummary } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 import { linkTo, type Place } from "./nav.ts";
@@ -54,8 +54,9 @@ export function RunHistory({
             <th scope="col" className="num">
               Time
             </th>
+            <th scope="col">Agent</th>
             <th scope="col" className="num">
-              Cost
+              Usage
             </th>
             <th scope="col" className="num">
               Corrections
@@ -87,7 +88,8 @@ export function RunHistory({
                   )}
                 </td>
                 <td className="num">{fmtDuration(end - Date.parse(r.startedAt))}</td>
-                <td className="num">{fmtCost(r.costUsd)}</td>
+                <td>{agentLabel(r.agent)}</td>
+                <td className="num">{fmtUsage(r.usage)}</td>
                 <td className="num">{r.corrections || "—"}</td>
                 <td className="history-commit" title={r.commits.join("\n")}>
                   {work ? work.split(" ")[0] : "—"}

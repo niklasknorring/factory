@@ -33,6 +33,10 @@ Local config: copy `factory.example.json` to `factory.json` (gitignored).
 
 ## Layout
 
+- `src/agents/` — one adapter per coding agent CLI (`claude.ts`,
+  `copilot.ts`): flags, output parsing, permission checks, usage unit. Nothing
+  else in the factory may know an agent's flags or output format; add a new
+  agent here and register it in `registry.ts`.
 - `src/server/` — HTTP API (`app.ts`, testable via `app.request()`), entry
   (`main.ts`), factory config (`config.ts`). Driver modules land under
   `src/` as the PRD's modules get built.

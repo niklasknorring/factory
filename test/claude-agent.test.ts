@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { parseStreamLine, toolSummary } from "../src/driver/stream.ts";
+import { parseStreamLine, toolSummary } from "../src/agents/claude.ts";
 
 const lines = readFileSync(join(import.meta.dirname, "fixtures/streams/read-title.jsonl"), "utf8").trim().split("\n");
 
@@ -18,7 +18,7 @@ test("a recorded run parses into init, hooks, tool call, result and final text",
   const result = events.find((e) => e.kind === "result");
   assert.ok(result && result.kind === "result");
   assert.equal(result.ok, true);
-  assert.equal(result.costUsd, 0.3302604);
+  assert.deepEqual(result.usage, { amount: 0.3302604, unit: "usd" });
   assert.equal(result.turns, 2);
   assert.match(result.text, /Probe/);
   assert.deepEqual(result.permissionDenials, []);
@@ -42,7 +42,7 @@ test("permission denials in the result are kept with a readable summary", () => 
 
 test("an error result is not ok", () => {
   const [r] = parseStreamLine(JSON.stringify({ type: "result", subtype: "error_max_budget_usd", is_error: true, session_id: "s" }));
-  assert.ok(r?.kind === "result" && r.ok === false && r.subtype === "error_max_budget_usd" && r.costUsd === null);
+  assert.ok(r?.kind === "result" && r.ok === false && r.subtype === "error_max_budget_usd" && r.usage === null);
 });
 
 test("garbage and unknown events are kept as other, never thrown", () => {

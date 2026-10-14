@@ -16,7 +16,7 @@ const TRANSCRIPT = join(FIX, "streams/read-title.jsonl");
 const FAKE = join(FIX, "fake-claude.mjs");
 const ISSUE = ".scratch/beta/issues/01-first.md";
 
-function setup(env: Record<string, string> = {}, command = [process.execPath, FAKE], verify?: RunnerDeps["verify"]) {
+function setup(env: Record<string, string> = {}, command = [process.execPath, FAKE], verify?: RunnerDeps["verify"], skipPathCheck = false) {
   for (const k of ["FAKE_ARGS_FILE", "FAKE_HANG", "FAKE_PID_FILE", "FAKE_IGNORE_TERM", "FAKE_TAIL_MS"]) delete process.env[k];
   Object.assign(process.env, { FAKE_TRANSCRIPT: TRANSCRIPT, FAKE_DELAY_MS: "0", FAKE_EXIT: "0" }, env);
   const path = gitTarget();
@@ -31,7 +31,9 @@ function setup(env: Record<string, string> = {}, command = [process.execPath, FA
   const bus = new EventBus();
   const seen: FactoryEvent[] = [];
   bus.subscribe((e) => seen.push(e));
-  const runner = new Runner({ trace, executor: localExecutor(command), bus, stopGraceMs: 300, ...(verify ? { verify } : {}) });
+  const local = localExecutor(command);
+  const executor = skipPathCheck ? { start: local.start } : local;
+  const runner = new Runner({ trace, executor, bus, stopGraceMs: 300, ...(verify ? { verify } : {}) });
   const start = (p?: string) => runner.start({ target, contract: s.contract, issue: issue(p) });
   return { path, trace, seen, runner, start };
 }
@@ -57,7 +59,8 @@ test("a run passes preflight, stores every event, and keeps the raw stream verba
 
   const done = await finished;
   assert.equal(done.status, "done");
-  assert.equal(done.costUsd, 0.3302604);
+  assert.deepEqual(done.usage, { amount: 0.3302604, unit: "usd" });
+  assert.equal(done.agent, "claude");
   assert.equal(done.turns, 2);
   assert.equal(done.error, null);
   assert.deepEqual(done.commits, []);
@@ -90,8 +93,18 @@ test("a non-zero exit fails the run with the reason", async () => {
   assert.match(run.error!, /exited with code 2: fake failure/);
 });
 
-test("a missing claude binary fails the run instead of crashing the server", async () => {
+test("a missing agent program is refused in preflight, before the target is touched", async () => {
   const { start, trace } = setup({}, ["/no/such/claude-binary"]);
+  const r = await start();
+  assert.ok(!r.ok && r.run);
+  assert.match(r.reasons.join("; "), /Claude Code is not installed: "\/no\/such\/claude-binary" is not on PATH/);
+  assert.equal(r.run.status, "failed");
+  assert.deepEqual(trace.phases(r.run.id).map((p) => [p.name, p.status]), [["preflight", "failed"]]);
+});
+
+test("an agent that can't be spawned fails the run instead of crashing the server", async () => {
+  // An executor that skips the PATH check, so the spawn itself fails.
+  const { start, trace } = setup({}, ["/no/such/claude-binary"], undefined, true);
   const run = await started(await start()).finished;
   assert.equal(run.status, "failed");
   assert.match(run.error!, /could not start the agent/);

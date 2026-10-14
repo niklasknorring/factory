@@ -145,7 +145,7 @@ export function TargetArea({
       ) : place.view === "queue" ? (
         <Queue target={target.name} plan={plan.data} go={go} />
       ) : (
-        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} running={target.activeRun?.issue ?? null} drain={target.drain ?? null} />
+        <Board target={target.name} plan={plan.data} go={go} canRun={canRun} running={target.activeRun?.issue ?? null} drain={target.drain ?? null} agent={target.agent ?? "claude"} />
       )}
     </main>
   );

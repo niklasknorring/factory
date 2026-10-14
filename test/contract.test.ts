@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONTRACT_FILE, loadContract, parseContract } from "../src/core/contract.ts";
+import { claudeAdapter } from "../src/agents/claude.ts";
+import { CONTRACT_FILE, loadContract, parseContract, type LoopSpec } from "../src/core/contract.ts";
 
 const FIXTURE = readFileSync(join(import.meta.dirname, "fixtures/target", CONTRACT_FILE), "utf8");
 const base = () => JSON.parse(FIXTURE) as Record<string, any>;
@@ -77,7 +78,7 @@ test("loadContract distinguishes missing, invalid and valid", () => {
 });
 
 test("loop agent options become claude flags; bypassPermissions is refused", async () => {
-  const { agentFlags } = await import("../src/core/contract.ts");
+  const agentFlags = (l: LoopSpec) => claudeAdapter.loopFlags(l);
   const c = base();
   Object.assign(c.loops.issue, {
     maxBudgetUsd: 5,
@@ -107,5 +108,31 @@ test("loop agent options become claude flags; bypassPermissions is refused", asy
   assert.ok(e.some((m) => /settingSources: "everything"/.test(m)));
   assert.ok(e.some((m) => /model must be a non-empty string/.test(m)));
   assert.ok(e.some((m) => /effort must be one of/.test(m)));
-  assert.deepEqual(agentFlags(parseContract(FIXTURE).ok ? (parseContract(FIXTURE) as any).contract.loops.issue : null), []);
+  assert.deepEqual(agentFlags((parseContract(FIXTURE) as any).contract.loops.issue), []);
+});
+
+test("a loop names its agent; unknown agents are refused; chats follow the issue loop's agent", () => {
+  const c = base();
+  assert.equal((parseContract(JSON.stringify(c)) as any).contract.loops.issue.agent, "claude", "claude by default");
+  assert.equal((parseContract(JSON.stringify(c)) as any).contract.chatAgent, "claude");
+  c.loops.issue.agent = "copilot";
+  const r = parseContract(JSON.stringify(c));
+  assert.ok(r.ok, r.ok ? "" : r.errors.join("; "));
+  assert.equal(r.contract.chatAgent, "copilot");
+  c.chatAgent = "claude";
+  assert.equal((parseContract(JSON.stringify(c)) as any).contract.chatAgent, "claude");
+  const bad = base();
+  bad.loops.issue.agent = "codex";
+  bad.chatAgent = 3;
+  const e = errorsOf(bad);
+  assert.ok(e.some((m) => /loops\.issue\.agent must be one of claude, copilot, got "codex"/.test(m)));
+  assert.ok(e.some((m) => /chatAgent must be one of claude, copilot/.test(m)));
+});
+
+test("a tool pattern or model that starts with - is refused: it would be read as a flag", () => {
+  const c = base();
+  Object.assign(c.loops.issue, { allowedTools: ["--dangerously-skip-permissions"], model: "--yolo" });
+  const e = errorsOf(c);
+  assert.ok(e.some((m) => /allowedTools: "--dangerously-skip-permissions" must not start with "-"/.test(m)));
+  assert.ok(e.some((m) => /model must be a non-empty string that doesn't start with "-"/.test(m)));
 });

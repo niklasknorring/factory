@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import {
+  fmtUsage,
   load,
   post,
   type ChatMessageView,
@@ -284,9 +285,7 @@ function Message(props: MessageProps) {
       <p className="chat-who">
         {m.role === "owner" ? "You" : "Agent"}{" "}
         <span className="chat-when">{time}</span>
-        {m.costUsd !== null && (
-          <span className="chat-when">${m.costUsd.toFixed(2)}</span>
-        )}
+        {m.usage !== null && <span className="chat-when">{fmtUsage(m.usage)}</span>}
       </p>
       {m.role === "owner" ? (
         <>

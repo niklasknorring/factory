@@ -1,15 +1,22 @@
 import { spawn } from "node:child_process";
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
+import type { AgentAdapter } from "../agents/types.ts";
 
 export type StartOptions = {
-  /** The target repo; the agent runs here so the target's skills, CLAUDE.md, settings and hooks load. */
+  /** Which CLI to start; it builds the arguments. */
+  agent: AgentAdapter;
+  /** The target repo; the agent runs here so the target's skills, instructions, settings and hooks load. */
   cwd: string;
   prompt: string;
   sessionId: string;
   /** Continue `sessionId` (a correction) instead of starting it. */
   resume?: boolean;
-  /** Extra flags from the loop (budget, permissions, setting sources); see `agentFlags`. */
+  /** Extra flags: the loop's options or a chat's read-only set, from the adapter. */
   flags?: string[];
+  /** Image files for the prompt; see `LaunchOptions.attachments`. */
+  attachments?: string[];
   /**
    * What kind of session this is, exported as FACTORY_SESSION to the agent and its hooks, so the
    * target can decide what its hooks do in each (e.g. skip heavy Stop hooks in a read-only chat).
@@ -20,7 +27,7 @@ export type StartOptions = {
 export type Exit = { code: number | null; signal: string | null; stderr: string; spawnError?: string };
 
 export type AgentProcess = {
-  /** stream-json lines as they arrive. Ends when the process closes stdout. */
+  /** Output lines as they arrive, in the agent's own format. Ends when the process closes stdout. */
   lines: AsyncIterable<string>;
   exited: Promise<Exit>;
   /** The agent's process (and process-group) id. */
@@ -32,19 +39,32 @@ export type AgentProcess = {
 /** Where an agent runs. Only `local` exists; a cloud executor must fit the same shape (issues 17–18). */
 export interface Executor {
   start(o: StartOptions): AgentProcess;
+  /** Why `agent` can't be started here, or null when its program is there. Optional: fakes skip it. */
+  unavailable?(agent: AgentAdapter): string | null;
 }
 
 const STDERR_CAP = 20_000;
 
+/** Per agent name, the executable plus any leading args. */
+export type AgentCommands = Partial<Record<string, string[]>>;
+
 /**
- * Runs Claude Code headless on this machine. `command` is the executable plus any leading args,
+ * Runs a coding agent headless on this machine. `commands` names each agent's executable (plus any
+ * leading args); an agent without one uses its default. A single array is used for every agent,
  * so tests can pass `[node, fake-claude.mjs]`.
  */
-export function localExecutor(command: string[] = ["claude"]): Executor {
+export function localExecutor(commands: string[] | AgentCommands = {}): Executor {
+  const commandFor = (agent: AgentAdapter) => (Array.isArray(commands) ? commands : (commands[agent.name] ?? agent.defaultCommand));
   return {
-    start({ cwd, prompt, sessionId, resume, flags = [], session }) {
+    unavailable(agent) {
+      const bin = commandFor(agent)[0]!;
+      if (findExecutable(bin)) return null;
+      return `${agent.label} is not installed: "${bin}" is not on PATH. Install it, or set agents.${agent.name}.command in factory.json`;
+    },
+    start({ agent, cwd, prompt, sessionId, resume = false, flags = [], attachments, session }) {
+      const command = commandFor(agent);
       const [bin, ...pre] = command;
-      const args = [...pre, "-p", prompt, "--output-format", "stream-json", "--verbose", resume ? "--resume" : "--session-id", sessionId, ...flags];
+      const args = [...pre, ...agent.args({ prompt, sessionId, resume, ...(attachments ? { attachments } : {}) }), ...flags];
 
       // detached: the agent gets its own process group, so stop() can end its children too.
       const child = spawn(bin!, args, {
@@ -86,4 +106,20 @@ export function localExecutor(command: string[] = ["claude"]): Executor {
       };
     },
   };
+}
+
+/** The executable `bin` names (a path, or a name looked up on PATH), without running it. */
+export function findExecutable(bin: string, path = process.env.PATH ?? ""): string | null {
+  const candidates = bin.includes("/") ? [bin] : path.split(delimiter).filter(Boolean).map((d) => join(d, bin));
+  for (const c of candidates) {
+    if (bin.includes("/") && !isAbsolute(c)) continue;
+    try {
+      if (!statSync(c).isFile()) continue;
+      accessSync(c, constants.X_OK);
+      return c;
+    } catch {
+      // Not here.
+    }
+  }
+  return null;
 }

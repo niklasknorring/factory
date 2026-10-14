@@ -1,0 +1,202 @@
+import type { LoopSpec } from "../core/contract.ts";
+import { clip, num, str, type AgentEvent } from "./events.ts";
+import type { AgentAdapter } from "./types.ts";
+
+const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
+
+/**
+ * A permission pattern as `--allow-tool` / `--deny-tool` take it: `shell(git push)`,
+ * `shell(npm run:*)`, `write`, `url(https://example.com)`, `<mcp-server>(tool)`.
+ */
+const PATTERN = /^[A-Za-z0-9_.-]+(\([^()]+\))?$/;
+const CLAUDE_STYLE = /^(Bash|Read|Write|Edit|MultiEdit|NotebookEdit|Grep|Glob|WebFetch|WebSearch|Skill|Task)\b/;
+
+/**
+ * Read-only shell commands a chat may run. Copilot's own view, grep and glob tools need no
+ * permission; shell redirections stay refused even for these (recorded with Copilot CLI 1.0.61).
+ */
+const CHAT_SHELL = ["git log", "git show", "git diff", "git status", "git blame", "git grep", "ls", "cat", "head", "tail", "wc", "rg", "grep"];
+
+/** GitHub Copilot CLI (`copilot -p`). Shapes recorded from 1.0.61 (multi-agent issue 01). */
+export const copilotAdapter: AgentAdapter = {
+  name: "copilot",
+  label: "GitHub Copilot CLI",
+  defaultCommand: ["copilot"],
+  usageUnit: "premium-requests",
+  // Repo hooks did not run in -p mode, and the process exits right after its result.
+  capabilities: { stopHook: false },
+
+  // --session-id both starts a session with that id and resumes it, so `resume` needs no flag.
+  args: ({ prompt, sessionId, attachments = [] }) => [
+    "-p",
+    prompt,
+    "--output-format",
+    "json",
+    "--session-id",
+    sessionId,
+    // Headless: nobody can answer a question, and the run must not change under the factory.
+    "--no-ask-user",
+    "--no-auto-update",
+    "--no-remote",
+    ...attachments.flatMap((a) => ["--attachment", a]),
+  ],
+
+  loopFlags(loop: LoopSpec): string[] {
+    const f: string[] = [];
+    // `=` form: these options are variadic and would swallow the next argument.
+    for (const t of loop.allowedTools ?? []) f.push(`--allow-tool=${t}`);
+    for (const t of loop.disallowedTools ?? []) f.push(`--deny-tool=${t}`);
+    if (loop.model) f.push("--model", loop.model);
+    if (loop.effort) f.push("--effort", loop.effort);
+    return f;
+  },
+
+  chatFlags: ({ readDirs }) => [
+    // Deny beats every allow; the edit tools are hidden so the model doesn't try them.
+    "--deny-tool=write",
+    "--excluded-tools=create",
+    "--excluded-tools=edit",
+    ...CHAT_SHELL.map((c) => `--allow-tool=shell(${c})`),
+    "--allow-all-urls",
+    "--disable-builtin-mcps",
+    ...readDirs.flatMap((d) => ["--add-dir", d]),
+  ],
+
+  checkLoop(loop, at) {
+    const errors: string[] = [];
+    const unsupported = (field: string, why: string) => errors.push(`${at}.${field} is not supported by GitHub Copilot CLI: ${why}`);
+    if (loop.maxBudgetUsd !== undefined) unsupported("maxBudgetUsd", "it has no budget cap; limit the run with timeoutSeconds");
+    if (loop.permissionMode !== undefined) unsupported("permissionMode", "use allowedTools and disallowedTools");
+    if (loop.settingSources !== undefined) unsupported("settingSources", "it has no setting sources");
+    if (loop.effort !== undefined && !EFFORTS.includes(loop.effort)) errors.push(`${at}.effort must be one of ${EFFORTS.join(", ")}`);
+    for (const field of ["allowedTools", "disallowedTools"] as const) {
+      for (const p of loop[field] ?? []) {
+        if (CLAUDE_STYLE.test(p)) {
+          errors.push(`${at}.${field}: "${p}" is a Claude Code pattern; Copilot uses shell(npm run:*), write or url(example.com)`);
+        } else if (!PATTERN.test(p)) {
+          errors.push(`${at}.${field}: "${p}" is not a permission pattern like shell(git:*), write or url(example.com)`);
+        }
+      }
+    }
+    return errors;
+  },
+
+  parser: (sessionId) => copilotParser(sessionId),
+};
+
+/** Lines that only animate an interactive UI: deltas, background-task pings. */
+const NOISE = new Set([
+  "assistant.message_delta",
+  "assistant.reasoning_delta",
+  "assistant.message_start",
+  "session.background_tasks_changed",
+  "session.mcp_server_status_changed",
+]);
+
+/**
+ * Copilot CLI's `--output-format json` lines → the factory's events. Stateful: a refused call
+ * names its tool only in the request, and the final result carries no text.
+ */
+export function copilotParser(sessionId: string): (line: string) => AgentEvent[] {
+  const calls = new Map<string, { name: string; summary: string }>();
+  const denials: { tool: string; summary: string }[] = [];
+  let started = false;
+  let turns = 0;
+  let lastText = "";
+
+  return (line) => {
+    let e: any;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return [{ kind: "other", type: "unparseable" }];
+    }
+    if (typeof e !== "object" || e === null) return [{ kind: "other", type: "unparseable" }];
+    const type = str(e.type);
+    const d = typeof e.data === "object" && e.data !== null ? e.data : {};
+    if (NOISE.has(type)) return [];
+
+    switch (type) {
+      case "session.tools_updated":
+        if (started) return [];
+        started = true;
+        return [{ kind: "init", sessionId, model: str(d.model), permissionMode: "" }];
+
+      case "assistant.turn_start":
+        turns++;
+        return [];
+
+      case "assistant.reasoning":
+        return [{ kind: "thinking" }];
+
+      case "assistant.message": {
+        const out: AgentEvent[] = [];
+        const text = str(d.content);
+        if (text.trim()) {
+          lastText = text;
+          out.push({ kind: "text", text });
+        }
+        for (const t of Array.isArray(d.toolRequests) ? d.toolRequests : []) {
+          const call = { name: str(t?.name), summary: copilotToolSummary(str(t?.name), t?.arguments) };
+          calls.set(str(t?.toolCallId), call);
+          out.push({ kind: "tool_use", id: str(t?.toolCallId), ...call });
+        }
+        return out;
+      }
+
+      case "tool.execution_start": {
+        // Usually announced by the message already; keep the name for calls that weren't.
+        const id = str(d.toolCallId);
+        if (!calls.has(id)) calls.set(id, { name: str(d.toolName), summary: copilotToolSummary(str(d.toolName), d.arguments) });
+        return [];
+      }
+
+      case "tool.execution_complete": {
+        const id = str(d.toolCallId);
+        const ok = d.success === true;
+        const error = typeof d.error === "object" && d.error !== null ? d.error : {};
+        if (!ok && error.code === "denied") {
+          const call = calls.get(id);
+          if (call) denials.push({ tool: call.name, summary: call.summary });
+        }
+        const text = ok ? str(d.result?.content) : str(error.message);
+        return [{ kind: "tool_result", toolUseId: id, isError: !ok, summary: clip(text) }];
+      }
+
+      case "result": {
+        const exitCode = num(e.exitCode);
+        const u = typeof e.usage === "object" && e.usage !== null ? e.usage : {};
+        const requests = num(u.premiumRequests);
+        return [
+          {
+            kind: "result",
+            ok: exitCode === 0,
+            subtype: exitCode === 0 ? "success" : `exit ${exitCode ?? "unknown"}`,
+            sessionId: str(e.sessionId) || sessionId,
+            usage: requests === null ? null : { amount: requests, unit: "premium-requests" },
+            durationMs: num(u.sessionDurationMs),
+            turns,
+            text: lastText,
+            permissionDenials: denials,
+          },
+        ];
+      }
+
+      default:
+        return [{ kind: "other", type: type || "unknown" }];
+    }
+  };
+}
+
+/** The one line a person needs to recognise a Copilot tool call. */
+export function copilotToolSummary(name: string, input: unknown): string {
+  const i = (typeof input === "object" && input !== null ? input : {}) as Record<string, unknown>;
+  const pick =
+    (name === "bash" && i.command) ||
+    ((name === "view" || name === "create" || name === "edit") && i.path) ||
+    ((name === "grep" || name === "glob") && i.pattern) ||
+    (name === "skill" && i.skill) ||
+    (name === "task" && i.description) ||
+    (name === "web_fetch" && i.url);
+  return clip(typeof pick === "string" ? pick : JSON.stringify(i));
+}

@@ -80,3 +80,26 @@ test("addAllowedTool refuses denied-on-purpose patterns, unknown loops and junk"
   assert.ok(!addAllowedTool(CONTRACT, "issue", "rm -rf /").ok);
   assert.ok(!addAllowedTool(CONTRACT, "issue", "Bash(").ok);
 });
+
+test("Copilot denials get Copilot patterns: shell(cmd sub) per part, write, url(host)", () => {
+  const copilot = (tool: string, input: string) => suggestPatterns(tool, input, "copilot");
+  // The two calls Copilot CLI 1.0.61 refused in the recorded run (multi-agent issue 01).
+  assert.deepEqual(copilot("bash", "git add notes.txt && npm --version").map((s) => s.pattern), ["shell(git add)", "shell(npm)"]);
+  assert.deepEqual(copilot("create", "/work/target/notes.txt"), [{ part: "/work/target/notes.txt", pattern: "write" }]);
+  assert.deepEqual(copilot("web_fetch", "https://docs.example.com/a?b"), [{ part: "https://docs.example.com/a?b", pattern: "url(docs.example.com)" }]);
+  assert.deepEqual(copilot("bash", "cd /work/target && npm run gate").map((s) => s.pattern), ["shell(npm run)"], "cd needs nothing");
+  const redirect = copilot("bash", "cat a > b");
+  assert.ok(redirect[0]?.pattern === null && /redirections/.test(redirect[0].reason));
+  assert.equal(copilot("github-mcp-server-search_code", "{}")[0]?.pattern, null);
+  const rm = copilot("bash", "rm -rf build")[0];
+  assert.ok(rm && rm.pattern !== null && rm.warning);
+});
+
+test("addAllowedTool keeps a Copilot loop's syntax: a Claude pattern there is refused", () => {
+  const c = JSON.parse(CONTRACT);
+  c.loops.issue.agent = "copilot";
+  const ok = addAllowedTool(JSON.stringify(c), "issue", "shell(npm run)");
+  assert.ok(ok.ok && ok.changed);
+  const bad = addAllowedTool(JSON.stringify(c), "issue", "Bash(npm run *)");
+  assert.ok(!bad.ok && /Claude Code pattern/.test(bad.error));
+});

@@ -2,7 +2,8 @@ import { parseContract } from "./contract.ts";
 
 export { suggestPatterns, splitCommand, type PartSuggestion } from "./tool-pattern.ts";
 
-const PATTERN = /^[A-Za-z][A-Za-z0-9_]*(\(.+\))?$/;
+// Loose on purpose: each agent checks its own syntax when the edited contract is parsed.
+const PATTERN = /^[A-Za-z][A-Za-z0-9_.-]*(\(.+\))?$/;
 
 export type AllowEdit = { ok: true; text: string; changed: boolean } | { ok: false; error: string };
 
@@ -11,7 +12,7 @@ export type AllowEdit = { ok: true; text: string; changed: boolean } | { ok: fal
  * denies on purpose, and anything that would leave the contract invalid.
  */
 export function addAllowedTool(text: string, loop: string, pattern: string): AllowEdit {
-  if (!PATTERN.test(pattern)) return { ok: false, error: `"${pattern}" is not a tool pattern like Bash(npm run *) or WebFetch` };
+  if (!PATTERN.test(pattern)) return { ok: false, error: `"${pattern}" is not a tool pattern like Bash(npm run *), shell(npm run) or write` };
   let raw: any;
   try {
     raw = JSON.parse(text);

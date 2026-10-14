@@ -1,0 +1,40 @@
+import type { LoopSpec } from "../core/contract.ts";
+import type { UsageUnit } from "../core/usage.ts";
+import type { AgentEvent } from "./events.ts";
+
+export type LaunchOptions = {
+  prompt: string;
+  sessionId: string;
+  /** Continue `sessionId` (a correction, a later chat turn) instead of starting it. */
+  resume: boolean;
+  /** Image files for the prompt. Agents that read paths from the prompt text ignore these. */
+  attachments?: string[];
+};
+
+/**
+ * Everything the factory needs to know about one coding agent's CLI. The driver, gates, drain,
+ * triage and UI only see these, never a CLI's own flags or output format.
+ */
+export interface AgentAdapter {
+  /** As written in a loop's `agent` field and in factory.json's `agents`. */
+  readonly name: string;
+  /** For people: "Claude Code". */
+  readonly label: string;
+  /** The executable when factory.json doesn't name one. */
+  readonly defaultCommand: string[];
+  readonly usageUnit: UsageUnit;
+  readonly capabilities: {
+    /** Runs Stop hooks after its final result, so the time until exit is its own phase. */
+    stopHook: boolean;
+  };
+  /** Arguments after the executable: prompt, output format, session. */
+  args(o: LaunchOptions): string[];
+  /** A loop's options as flags, for every run of it (agent and corrections). */
+  loopFlags(loop: LoopSpec): string[];
+  /** Flags that make a chat turn read-only. `readDirs` are extra folders it may read (pasted images). */
+  chatFlags(o: { readDirs: string[] }): string[];
+  /** What is wrong with a loop for this agent; `at` names the loop in messages. */
+  checkLoop(loop: LoopSpec, at: string): string[];
+  /** A parser for one process's output, line by line. Fresh per process: some formats need state. */
+  parser(sessionId: string): (line: string) => AgentEvent[];
+}

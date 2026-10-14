@@ -1,7 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import type { AgentEvent } from "./stream.ts";
+import type { AgentEvent } from "../agents/events.ts";
+import type { Usage, UsageUnit } from "../core/usage.ts";
 
 export type RunStatus = "running" | "done" | "failed" | "aborted" | "escalated" | "timed-out";
 export type PhaseName = "preflight" | "agent" | "stop-hook" | "verify" | "correct" | "escalate";
@@ -12,12 +13,15 @@ export type Run = {
   target: string;
   issue: string;
   loop: string;
+  /** The adapter that ran it, e.g. "claude" or "copilot". */
+  agent: string;
   prompt: string;
   status: RunStatus;
   startedAt: string;
   endedAt: string | null;
   sessionId: string;
-  costUsd: number | null;
+  /** Over the agent and its corrections, in the agent's unit. */
+  usage: Usage | null;
   turns: number | null;
   error: string | null;
   /** HEAD when preflight passed; null if the run never got that far. */
@@ -75,7 +79,8 @@ export class TraceStore {
     `);
     // Columns added after the first schema; add them to older databases.
     const have = new Set((this.db.prepare(`PRAGMA table_info(runs)`).all() as { name: string }[]).map((c) => c.name));
-    for (const [col, type] of [["head_at_start", "TEXT"], ["stash", "TEXT"], ["commits", "TEXT"]] as const) {
+    // cost_usd holds the usage amount; usage_unit says in what (NULL: an older run, dollars). NULL agent: claude.
+    for (const [col, type] of [["head_at_start", "TEXT"], ["stash", "TEXT"], ["commits", "TEXT"], ["agent", "TEXT"], ["usage_unit", "TEXT"]] as const) {
       if (!have.has(col)) this.db.exec(`ALTER TABLE runs ADD COLUMN ${col} ${type}`);
     }
   }
@@ -83,10 +88,10 @@ export class TraceStore {
   private now: () => Date;
   private ts = () => this.now().toISOString();
 
-  createRun(r: Pick<Run, "id" | "target" | "issue" | "loop" | "prompt" | "sessionId">): Run {
+  createRun(r: Pick<Run, "id" | "target" | "issue" | "loop" | "prompt" | "sessionId"> & { agent?: string }): Run {
     this.db
-      .prepare(`INSERT INTO runs (id, target, issue, loop, prompt, status, started_at, session_id) VALUES (?, ?, ?, ?, ?, 'running', ?, ?)`)
-      .run(r.id, r.target, r.issue, r.loop, r.prompt, this.ts(), r.sessionId);
+      .prepare(`INSERT INTO runs (id, target, issue, loop, agent, prompt, status, started_at, session_id) VALUES (?, ?, ?, ?, ?, ?, 'running', ?, ?)`)
+      .run(r.id, r.target, r.issue, r.loop, r.agent ?? "claude", r.prompt, this.ts(), r.sessionId);
     return this.getRun(r.id)!;
   }
 
@@ -94,7 +99,7 @@ export class TraceStore {
     id: string,
     f: {
       status: Exclude<RunStatus, "running">;
-      costUsd?: number | null;
+      usage?: Usage | null;
       turns?: number | null;
       error?: string | null;
       stash?: string | null;
@@ -103,10 +108,10 @@ export class TraceStore {
   ) {
     this.db
       .prepare(
-        `UPDATE runs SET status = ?, ended_at = ?, cost_usd = COALESCE(?, cost_usd), turns = COALESCE(?, turns), error = ?,
-         stash = COALESCE(?, stash), commits = COALESCE(?, commits) WHERE id = ?`,
+        `UPDATE runs SET status = ?, ended_at = ?, cost_usd = COALESCE(?, cost_usd), usage_unit = COALESCE(?, usage_unit),
+         turns = COALESCE(?, turns), error = ?, stash = COALESCE(?, stash), commits = COALESCE(?, commits) WHERE id = ?`,
       )
-      .run(f.status, this.ts(), f.costUsd ?? null, f.turns ?? null, f.error ?? null, f.stash ?? null, f.commits ? JSON.stringify(f.commits) : null, id);
+      .run(f.status, this.ts(), f.usage?.amount ?? null, f.usage?.unit ?? null, f.turns ?? null, f.error ?? null, f.stash ?? null, f.commits ? JSON.stringify(f.commits) : null, id);
   }
 
   setHeadAtStart(id: string, head: string) {
@@ -223,12 +228,13 @@ function toRun(r: Record<string, any>): Run {
     target: r.target,
     issue: r.issue,
     loop: r.loop,
+    agent: r.agent ?? "claude",
     prompt: r.prompt,
     status: r.status,
     startedAt: r.started_at,
     endedAt: r.ended_at,
     sessionId: r.session_id,
-    costUsd: r.cost_usd,
+    usage: r.cost_usd === null || r.cost_usd === undefined ? null : { amount: r.cost_usd, unit: (r.usage_unit ?? "usd") as UsageUnit },
     turns: r.turns,
     error: r.error,
     headAtStart: r.head_at_start ?? null,

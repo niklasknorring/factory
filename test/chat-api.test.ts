@@ -9,7 +9,7 @@ import { ChatService } from "../src/driver/chat.ts";
 import { ChatStore } from "../src/driver/chat-store.ts";
 import { localExecutor } from "../src/driver/executor.ts";
 import { TraceStore } from "../src/driver/trace.ts";
-import { FIX, gitOut, gitTarget } from "./helpers.ts";
+import { copilotTranscript, editContract, FIX, gitOut, gitTarget } from "./helpers.ts";
 
 const ISSUE = ".scratch/alpha/issues/06-review-copy.md";
 const SID = "11111111-1111-4111-8111-111111111111";
@@ -89,7 +89,7 @@ test("two messages share one session; the transcript survives a restart", async 
       ["agent", "Which screens?"],
     ],
   );
-  assert.equal(v.messages[1].costUsd, 0.05);
+  assert.deepEqual(v.messages[1].usage, { amount: 0.05, unit: "usd" });
   assert.equal(v.live, null);
 });
 
@@ -170,7 +170,7 @@ test("pasted images are stored, pointed out to the agent, readable by it and ser
   const prompt = argv[argv.indexOf("-p") + 1]!;
   const path = new RegExp(`${dir}/[0-9a-f-]{36}\\.png`).exec(prompt)?.[0];
   assert.ok(path, prompt);
-  assert.match(prompt, /This overlaps\n\n\[The owner attached a screenshot\. Look at it with the Read tool/);
+  assert.match(prompt, /This overlaps\n\n\[The owner attached a screenshot\. Look at it before answering/);
   assert.equal(readFileSync(path).toString(), "\x89PNG fake");
 
   const owner = (await c.view()).messages[0];
@@ -186,4 +186,50 @@ test("pasted images are stored, pointed out to the agent, readable by it and ser
   assert.equal((await send({ text: "x", images: Array(7).fill(PNG) })).status, 400);
   assert.equal((await send({ text: " " })).status, 400);
   assert.ok(existsSync(dir));
+});
+
+test("a target whose chats run on Copilot: read-only flags, one session resumed by id, images attached, premium requests", async () => {
+  const path = gitTarget();
+  editContract(path, (c) => (c.chatAgent = "copilot"));
+  const c = makeApp(undefined, path);
+  process.env.FAKE_TRANSCRIPT = copilotTranscript(c.dataDir, "Which screens?");
+  const send = (body: object) => c.app.request("/api/targets/fixture/chat", { method: "POST", headers: json, body: JSON.stringify({ issue: ISSUE, ...body }) });
+  assert.equal((await send({ text: "Is the copy done?", images: [PNG] })).status, 202);
+  await c.settled();
+  const first = c.args();
+  assert.equal(first[first.indexOf("--output-format") + 1], "json");
+  const sid = first[first.indexOf("--session-id") + 1]!;
+  assert.ok(first.includes("--deny-tool=write") && first.includes("--disable-builtin-mcps"));
+  assert.ok(!first.includes("--disallowedTools"), "no Claude flags");
+  const attached = first[first.indexOf("--attachment") + 1]!;
+  assert.match(attached, new RegExp(`${join(c.dataDir, "chat-images")}/[0-9a-f-]{36}\\.png`));
+  assert.ok(first[first.indexOf("-p") + 1]!.includes(attached), "the path is in the prompt too");
+
+  assert.equal((await send({ text: "Only the review screens." })).status, 202);
+  await c.settled();
+  const second = c.args();
+  assert.equal(second[second.indexOf("--session-id") + 1], sid, "the next turn resumes the same session");
+  assert.equal(second[second.indexOf("-p") + 1], "Only the review screens.");
+  assert.ok(!second.includes("--attachment"));
+
+  const v = await c.view();
+  assert.deepEqual(v.messages[1].usage, { amount: 0.33, unit: "premium-requests" });
+  assert.equal(v.messages[1].text, "Which screens?");
+});
+
+test("when the chat's agent changes, the next turn starts a new session with the first prompt", async () => {
+  const path = gitTarget();
+  const c = makeApp(undefined, path);
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "Which screens?");
+  await c.say("Is the copy done?");
+  await c.settled();
+  const claudeSid = c.args()[c.args().indexOf("--session-id") + 1];
+
+  editContract(path, (k) => (k.chatAgent = "copilot"));
+  process.env.FAKE_TRANSCRIPT = copilotTranscript(c.dataDir, "Still on it.");
+  await c.say("Any news?");
+  await c.settled();
+  const a = c.args();
+  assert.notEqual(a[a.indexOf("--session-id") + 1], claudeSid);
+  assert.match(a[a.indexOf("-p") + 1]!, /triage chat[\s\S]*The owner says:\n\nAny news\?$/);
 });

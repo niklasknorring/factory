@@ -2,7 +2,11 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PlannedIssue } from "../core/backlog.ts";
-import { agentFlags, type LoopSpec, type TargetContract } from "../core/contract.ts";
+import { agentFor } from "../agents/registry.ts";
+import type { AgentAdapter } from "../agents/types.ts";
+import type { AgentEvent } from "../agents/events.ts";
+import type { LoopSpec, TargetContract } from "../core/contract.ts";
+import { addUsage, type Usage } from "../core/usage.ts";
 import { appendComment, setStatus } from "../core/issue-writer.ts";
 import { correctionPrompt, nextStep, type GateResult } from "../core/runflow.ts";
 import type { Target } from "../server/config.ts";
@@ -11,7 +15,6 @@ import type { AgentProcess, Executor } from "./executor.ts";
 import { verify as realVerify, type Verification, type VerifyInput } from "./gates.ts";
 import { commitsSince, git, stashAll } from "./git.ts";
 import { preflight as realPreflight, type PreflightResult } from "./preflight.ts";
-import { parseStreamLine, type AgentEvent } from "./stream.ts";
 import type { PhaseName, Run, TraceStore } from "./trace.ts";
 
 export type StartRequest = { target: Target; contract: TargetContract; issue: PlannedIssue; loop?: string };
@@ -72,11 +75,13 @@ export class Runner {
     if (this.#active.has(req.target.name)) return { ok: false, reasons: [`a run is already active on ${req.target.name}`] };
 
     const prompt = loop.command.replaceAll("{path}", req.issue.path);
+    const agent = agentFor(loop.agent);
     const run = trace.createRun({
       id: randomUUID(),
       target: req.target.name,
       issue: req.issue.path,
       loop: loopName,
+      agent: agent.name,
       prompt,
       sessionId: randomUUID(),
     });
@@ -98,6 +103,8 @@ export class Runner {
     } catch (e) {
       check = { ok: false, reasons: [`preflight crashed: ${(e as Error).message}`] };
     }
+    const missing = this.deps.executor.unavailable?.(agent);
+    if (missing) check = check.ok ? { ok: false, reasons: [missing] } : { ...check, reasons: [...check.reasons, missing] };
     if (!check.ok) {
       trace.endPhase(pf, "failed");
       trace.finishRun(run.id, { status: "failed", error: `preflight: ${check.reasons.join("; ")}` });
@@ -107,7 +114,7 @@ export class Runner {
     trace.endPhase(pf, "done");
     trace.setHeadAtStart(run.id, check.head);
 
-    const ctx: RunCtx = { req, run, loop, head: check.head, active, changed, cost: null, turns: null };
+    const ctx: RunCtx = { req, run, loop, agent, head: check.head, active, changed, usage: null, turns: null };
 
     // The whole run, agent start to last check, gets loop.timeoutSeconds; then it is stopped like a manual stop.
     const timeout = setTimeout(() => {
@@ -126,7 +133,7 @@ export class Runner {
 
     const finished = this.#drive(ctx)
       .catch((e) => {
-        trace.finishRun(run.id, { status: "failed", costUsd: ctx.cost, error: `driver error: ${(e as Error).message}` });
+        trace.finishRun(run.id, { status: "failed", usage: ctx.usage, error: `driver error: ${(e as Error).message}` });
       })
       .finally(() => {
         clearTimeout(timeout);
@@ -170,7 +177,7 @@ export class Runner {
     let outcome = await this.#agentPhase(ctx, "agent", run.prompt, false);
     if (ctx.active.stopping) return this.#abort(ctx);
     if (!agentOk(outcome)) {
-      trace.finishRun(run.id, { status: "failed", costUsd: ctx.cost, turns: ctx.turns, error: failureReason(outcome), commits: await commitsSince(req.target.path, ctx.head) });
+      trace.finishRun(run.id, { status: "failed", usage: ctx.usage, turns: ctx.turns, error: failureReason(outcome), commits: await commitsSince(req.target.path, ctx.head) });
       return;
     }
 
@@ -183,7 +190,7 @@ export class Runner {
       if (step.do === "record") {
         trace.finishRun(run.id, {
           status: step.status,
-          costUsd: ctx.cost,
+          usage: ctx.usage,
           turns: ctx.turns,
           error: step.status === "escalated" ? `escalated by the agent: ${v.envelope?.question ?? "see the issue's comments"}` : null,
           commits: await commitsSince(req.target.path, ctx.head),
@@ -200,8 +207,8 @@ export class Runner {
   }
 
   /**
-   * One agent session (or a correction of it). Everything after the final result until the process
-   * exits is the target's Stop hook, which can take long; it gets its own phase.
+   * One agent session (or a correction of it). For agents that run Stop hooks, everything after the
+   * final result until the process exits is the target's Stop hook, which can take long; it gets its own phase.
    */
   async #agentPhase(ctx: RunCtx, name: PhaseName, prompt: string, resume: boolean): Promise<AgentOutcome> {
     const { trace, executor } = this.deps;
@@ -213,23 +220,25 @@ export class Runner {
     ctx.changed();
     let result: Result | undefined;
     const proc = executor.start({
+      agent: ctx.agent,
       cwd: ctx.req.target.path,
       prompt,
       sessionId: ctx.run.sessionId,
       resume,
-      flags: agentFlags(ctx.loop),
+      flags: ctx.agent.loopFlags(ctx.loop),
       session: "run",
     });
+    const parse = ctx.agent.parser(ctx.run.sessionId);
     ctx.active.proc = proc;
     if (ctx.active.stopping) proc.stop(this.deps.stopGraceMs);
     for await (const line of proc.lines) {
       if (!line.trim()) continue;
       if (tailPhase === null) ctx.active.lastOutputAt = Date.now();
       trace.appendRaw(ctx.run.id, line);
-      for (const ev of parseStreamLine(line)) {
+      for (const ev of parse(line)) {
         trace.addEvent(ctx.run.id, phase, ev);
-        if (ev.kind === "result" && tailPhase === null) {
-          result = ev;
+        if (ev.kind === "result" && result === undefined) result = ev;
+        if (ev.kind === "result" && tailPhase === null && ctx.agent.capabilities.stopHook) {
           trace.endPhase(agentPhase, ev.ok ? "done" : "failed");
           tailPhase = phase = trace.startPhase(ctx.run.id, "stop-hook");
           // A quiet Stop hook is expected, not a stall.
@@ -243,8 +252,8 @@ export class Runner {
     ctx.active.proc = undefined;
     ctx.active.lastOutputAt = null;
     ctx.active.stalled = false;
-    // Cost and turns accumulate over the agent and its corrections.
-    if (result?.costUsd != null) ctx.cost = (ctx.cost ?? 0) + result.costUsd;
+    // Usage and turns accumulate over the agent and its corrections.
+    ctx.usage = addUsage(ctx.usage, result?.usage ?? null);
     if (result?.turns != null) ctx.turns = (ctx.turns ?? 0) + result.turns;
     const outcome = { result, exit };
     const ended = ctx.active.stopping ? "aborted" : agentOk(outcome) ? "done" : "failed";
@@ -310,7 +319,7 @@ export class Runner {
     trace.endPhase(phase, problems.length ? "failed" : "done");
     trace.finishRun(run.id, {
       status: "escalated",
-      costUsd: ctx.cost,
+      usage: ctx.usage,
       turns: ctx.turns,
       error: [`escalated by the factory: ${failed.map((g) => g.name).join(", ")} failed`, ...problems].join("; "),
       stash: stash.stashed,
@@ -325,7 +334,7 @@ export class Runner {
     const why = ctx.active.timedOut ? `timed out after ${ctx.loop.timeoutSeconds} s` : "stopped by the owner";
     trace.finishRun(ctx.run.id, {
       status: ctx.active.timedOut ? "timed-out" : "aborted",
-      costUsd: ctx.cost,
+      usage: ctx.usage,
       turns: ctx.turns,
       error: stash.error ? `${why}; stashing failed: ${stash.error}` : why,
       stash: stash.stashed,
@@ -338,10 +347,11 @@ type RunCtx = {
   req: StartRequest;
   run: Run;
   loop: LoopSpec;
+  agent: AgentAdapter;
   head: string;
   active: Active;
   changed: ReturnType<typeof coalesce>;
-  cost: number | null;
+  usage: Usage | null;
   turns: number | null;
 };
 

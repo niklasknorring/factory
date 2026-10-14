@@ -76,10 +76,12 @@ export function splitCommand(line: string): Part[] | null {
 }
 
 /**
- * The patterns that would let a denied call through next time: one per part that needs it.
- * Read-only parts are left out (Claude Code allows them anyway).
+ * The patterns that would let a denied call through next time: one per part that needs it, in the
+ * syntax of the agent that ran it ("claude" or "copilot"). For Claude, read-only parts are left
+ * out (Claude Code allows them anyway).
  */
-export function suggestPatterns(tool: string, command: string): PartSuggestion[] {
+export function suggestPatterns(tool: string, command: string, agent = "claude"): PartSuggestion[] {
+  if (agent === "copilot") return suggestCopilot(tool, command);
   if (tool !== "Bash") return [{ part: tool, pattern: tool }];
   const parts = splitCommand(command.trim());
   if (!parts) return [{ part: command, pattern: null, reason: "its quotes don't balance, so its parts can't be told apart" }];
@@ -102,6 +104,44 @@ export function suggestPatterns(tool: string, command: string): PartSuggestion[]
     const prefix = second && /^[a-z][a-z0-9:-]*$/i.test(second) ? `${first} ${second}` : first!;
     const risk = RISKY.find(([re]) => re.test(prefix) || re.test(first!));
     out.push({ part: p.text, pattern: `Bash(${prefix} *)`, ...(risk ? { warning: risk[1] } : {}) });
+  }
+  return out;
+}
+
+/**
+ * Copilot CLI: `shell(cmd sub)` per command of a chain, `write` for its file tools, `url(host)` for
+ * web fetches. Which shell commands Copilot lets through on its own wasn't recorded, so every
+ * command part gets a pattern.
+ */
+function suggestCopilot(tool: string, input: string): PartSuggestion[] {
+  if (tool === "create" || tool === "edit") return [{ part: input, pattern: "write" }];
+  if (tool === "web_fetch") {
+    const host = /^https?:\/\/([^/?#]+)/.exec(input.trim())?.[1];
+    return [host ? { part: input, pattern: `url(${host})` } : { part: input, pattern: null, reason: "its address has no host to allow" }];
+  }
+  if (tool !== "bash") {
+    return [{ part: tool, pattern: null, reason: "allow its MCP server or tool by hand, as server(tool)" }];
+  }
+  const parts = splitCommand(input.trim());
+  if (!parts) return [{ part: input, pattern: null, reason: "its quotes don't balance, so its parts can't be told apart" }];
+  const out: PartSuggestion[] = [];
+  for (const p of parts) {
+    const words = p.text.split(/\s+/);
+    while (words.length > 1 && /^[A-Za-z_][A-Za-z0-9_]*=/.test(words[0]!)) words.shift();
+    const [first, second] = words;
+    if (p.writes) {
+      out.push({ part: p.text, pattern: null, reason: "Copilot refuses shell redirections unless every tool is allowed; its create and edit tools write files instead" });
+      continue;
+    }
+    if (p.nested) {
+      out.push({ part: p.text, pattern: null, reason: "it runs a nested command; allow that command itself" });
+      continue;
+    }
+    // `cd` only moves within the call; Copilot checks the command after it.
+    if (first === "cd") continue;
+    const prefix = second && /^[a-z][a-z0-9:-]*$/i.test(second) ? `${first} ${second}` : first!;
+    const risk = RISKY.find(([re]) => re.test(prefix) || re.test(first!));
+    out.push({ part: p.text, pattern: `shell(${prefix})`, ...(risk ? { warning: risk[1] } : {}) });
   }
   return out;
 }

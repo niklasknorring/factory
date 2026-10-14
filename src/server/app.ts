@@ -32,6 +32,8 @@ export type TargetView = {
   reachable: boolean;
   /** Absent when the folder itself is not reachable. */
   contract?: ContractView;
+  /** The agent the `issue` loop runs on, when the contract is valid. */
+  agent?: string;
   activeRun?: { id: string; issue: string };
   /** The contract opts in to pushing from the factory. */
   pushable?: boolean;
@@ -130,6 +132,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
           path: t.path,
           reachable,
           contract,
+          ...(s.state === "valid" ? { agent: (s.contract.loops.issue ?? Object.values(s.contract.loops)[0])!.agent } : {}),
           ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}),
           ...(s.state === "valid" && s.contract.push ? { pushable: true } : {}),
           ...(pushing.has(t.name) ? { pushing: true } : {}),
@@ -318,7 +321,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     return c.body(readFileSync(path), 200, { "content-type": imageType(file)!, "cache-control": "private, max-age=31536000, immutable" });
   });
 
-  // Triage chat: one kept Claude session per issue. The agent reads; Apply writes.
+  // Triage chat: one kept agent session per issue. The agent reads; Apply writes.
   const chatTarget = (name: string, issue: unknown) => {
     if (!chat) return { ok: false as const, status: 503 as const, errors: ["this server was started without the triage chat"] };
     const b = backlogOf(name);
@@ -662,6 +665,7 @@ function drainOptionsOf(body: Record<string, unknown>): DrainOptionsResult {
     feature: typeof feature === "string" ? feature : null,
     maxIssues: limit("maxIssues"),
     maxCostUsd: limit("maxCostUsd"),
+    maxPremiumRequests: limit("maxPremiumRequests"),
     maxMinutes: limit("maxMinutes"),
     stopOnEscalation: stop !== false,
   };

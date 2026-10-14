@@ -1,4 +1,4 @@
-/** Images the owner pastes into a chat. Claude Code reads them from disk with its Read tool. */
+/** Images the owner pastes into a chat. The agent reads them from disk; agents that take attachments get them as files too. */
 
 /** The types Claude can look at, and the extension each is stored under. */
 export const IMAGE_TYPES: Record<string, string> = {
@@ -40,6 +40,6 @@ export const imageType = (name: string) => Object.entries(IMAGE_TYPES).find(([, 
 /** The owner's text with the attached images pointed out, for the agent's prompt. */
 export function withImages(text: string, paths: string[]): string {
   if (!paths.length) return text;
-  const note = `[The owner attached ${paths.length === 1 ? "a screenshot" : `${paths.length} screenshots`}. Look at ${paths.length === 1 ? "it" : "each"} with the Read tool before answering:\n${paths.map((p) => `- ${p}`).join("\n")}]`;
+  const note = `[The owner attached ${paths.length === 1 ? "a screenshot" : `${paths.length} screenshots`}. Look at ${paths.length === 1 ? "it" : "each"} before answering:\n${paths.map((p) => `- ${p}`).join("\n")}]`;
   return text ? `${text}\n\n${note}` : note;
 }

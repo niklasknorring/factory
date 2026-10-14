@@ -1,7 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  fmtCost,
+  agentLabel,
+  agentUsageUnit,
   fmtDuration,
+  fmtUsage,
+  resultUsage,
+  type Usage,
   load,
   type AgentEvent,
   type BacklogPlan,
@@ -127,7 +131,7 @@ export function RunPage({
             <div>
               <dt>Denied</dt>
               <dd className="denials-cell">
-                <Denials target={run.target} loop={run.loop} denials={denials} running={run.status === "running"} />
+                <Denials target={run.target} loop={run.loop} agent={run.agent} denials={denials} running={run.status === "running"} />
               </dd>
             </div>
           )}
@@ -136,11 +140,13 @@ export function RunPage({
             <dd>{fmtDuration(ended - Date.parse(run.startedAt))}</dd>
           </div>
           <div>
-            <dt>Cost</dt>
-            <dd title="What the same tokens would cost on the API. On a Claude plan this counts toward usage limits instead.">
-              {fmtCost(run.costUsd ?? lastCost(events))} API-equivalent{run.turns !== null ? `, ${run.turns} turns` : ""}
+            <dt>Agent</dt>
+            <dd>
+              {agentLabel(run.agent)}
+              {model(events) ? `, ${model(events)}` : ""}
             </dd>
           </div>
+          <UsageFact usage={run.usage ?? lastUsage(events)} unit={agentUsageUnit(run.agent)} turns={run.turns} />
           {run.headAtStart && (
             <div>
               <dt>Started at</dt>
@@ -332,7 +338,8 @@ function renderEvent(
           case "init":
             return (
               <li key={id} className="tl-note">
-                Session started on {e.model}, permission mode {e.permissionMode}.
+                Session started on {e.model}
+                {e.permissionMode ? `, permission mode ${e.permissionMode}` : ""}.
               </li>
             );
           case "hook": {
@@ -379,12 +386,38 @@ function renderEvent(
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function lastCost(events: StoredEvent[]): number | null {
+function lastUsage(events: StoredEvent[]): Usage | null {
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i]!.event;
-    if (e.kind === "result") return e.costUsd;
+    if (e.kind === "result") return resultUsage(e);
   }
   return null;
+}
+
+function model(events: StoredEvent[]): string {
+  const init = events.find((e) => e.event.kind === "init")?.event;
+  return init?.kind === "init" ? init.model : "";
+}
+
+/** Dollars are what the tokens would cost on the API; premium requests are what Copilot counts against the plan. */
+function UsageFact({ usage, unit, turns }: { usage: Usage | null; unit: Usage["unit"]; turns: number | null }) {
+  const usd = (usage?.unit ?? unit) === "usd";
+  return (
+    <div>
+      <dt>{usd ? "Cost" : "Usage"}</dt>
+      <dd
+        title={
+          usd
+            ? "What the same tokens would cost on the API. On a Claude plan this counts toward usage limits instead."
+            : "Premium requests, as GitHub Copilot counts them against your plan's allowance."
+        }
+      >
+        {fmtUsage(usage)}
+        {usd && usage ? " API-equivalent" : ""}
+        {turns !== null ? `, ${turns} turns` : ""}
+      </dd>
+    </div>
+  );
 }
 
 /** Ticks once a second while `on`, so elapsed times move. */

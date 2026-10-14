@@ -1,8 +1,9 @@
 # Factory
 
 Local control panel for coding-agent issue loops. It reads a target repo's
-markdown backlog, runs Claude Code headless on one issue at a time, checks
-the result in code, and shows progress in a web UI on `127.0.0.1`.
+markdown backlog, runs a coding agent headless on one issue at a time (Claude
+Code or GitHub Copilot CLI), checks the result in code, and shows progress in
+a web UI on `127.0.0.1`.
 
 Status: scaffold. See `.scratch/factory-v1/PRD.md` for the plan.
 
@@ -48,6 +49,10 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   issue with that number in the same feature.
 - `human` (optional) marks statuses that mean it is your turn;
   `acceptance` (optional) defaults to `## Acceptance`.
+- Per loop, `agent` (optional): `"claude"` (default) or `"copilot"`. The
+  loop's command and permission fields are in that agent's terms; see
+  [Agents](#agents). `chatAgent` (optional, top level) picks the agent for
+  the triage and intake chats; default: the `issue` loop's agent.
 - `status.format` (optional, `{ plain, dated }`) is how the factory writes a
   status line when it escalates or triages; defaults `Status: {status}` and
   `Status: {status} ({date})`. It must read back with `status.pattern`.
@@ -55,7 +60,8 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   cleaned up like a manual stop); `stallSeconds` (default 600) is how long
   the agent may be silent before the run page warns; `maxBudgetUsd` is passed
   to `--max-budget-usd`.
-- Per loop, for headless permissions: `permissionMode` (`--permission-mode`;
+- Per loop, for headless permissions (Claude; Copilot's are under
+  [Agents](#agents)): `permissionMode` (`--permission-mode`;
   `bypassPermissions` is refused), `allowedTools` / `disallowedTools`
   (`--allowedTools` / `--disallowedTools`, e.g. `"Bash(npm run *)"`), and
   `settingSources` (`--setting-sources`). `["project", "local"]` keeps your
@@ -69,13 +75,42 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
 - An issue runs when its status is pickable and every dependency is `done`.
   Order: `Independent.` issues first, then the lowest number.
 
+## Agents
+
+Each loop runs on one agent. The factory only knows each agent's CLI (flags,
+output, permission syntax, usage unit); verification, gates, drains and
+triage are the same for all of them.
+
+| | Claude Code (`claude`) | GitHub Copilot CLI (`copilot`) |
+|---|---|---|
+| Started as | `claude -p … --output-format stream-json --verbose --session-id <uuid>` | `copilot -p … --output-format json --session-id <uuid> --no-ask-user --no-auto-update --no-remote` |
+| Correction / next chat turn | `--resume <uuid>` | the same `--session-id <uuid>` |
+| `allowedTools` / `disallowedTools` | `--allowedTools` / `--disallowedTools`, e.g. `Bash(npm run *)` | `--allow-tool=` / `--deny-tool=`, e.g. `shell(npm run)`, `shell(git:*)`, `write`, `url(docs.example.com)` |
+| `model`, `effort` | `--model`, `--effort` (low…max) | `--model`, `--effort` (none…max) |
+| Claude only | `maxBudgetUsd`, `permissionMode`, `settingSources` | refused in a Copilot loop |
+| Usage | API-equivalent dollars | premium requests |
+| Stop hook phase | yes | no: repo hooks did not run in `-p` mode (1.0.61) |
+| Chats read-only by | `--disallowedTools Edit Write …`, `--strict-mcp-config` | `--deny-tool=write`, `--excluded-tools=create/edit`, read-only `shell(…)` allows, `--disable-builtin-mcps` |
+| Instructions | `CLAUDE.md`, `.claude/skills/` | `AGENTS.md`, `.github/skills/` and `.claude/skills/` |
+
+A slash command such as `/issue-loop {path}` invokes the skill of that name
+in both. Each agent uses your own login; no API key. The factory never passes
+an allow-everything flag (`bypassPermissions`, `--allow-all-tools`, `--yolo`).
+
+Where each agent's program is, in `factory.json` (optional; default `claude`
+and `copilot` on PATH):
+
+```json
+{ "agents": { "copilot": { "command": ["/usr/local/bin/copilot"] } } }
+```
+
+Preflight refuses a run whose agent program isn't there.
+
 ## Running agents
 
-"Run" on a ready issue starts `claude -p "<loop command>"` in the target repo,
-with `--output-format stream-json --verbose --session-id <uuid>` (and
-`--max-budget-usd` when the loop sets `maxBudgetUsd`). It uses your Claude Code
-login; no API key. The target's own skills, CLAUDE.md, settings and hooks load,
-and so do your user-level ones.
+"Run" on a ready issue starts the loop's agent on `"<loop command>"` in the
+target repo (see [Agents](#agents) for the exact flags). The target's own
+skills, instructions, settings and hooks load, and so do your user-level ones.
 
 - Run history: `dataDir/factory.sqlite`; the raw stream of each run:
   `dataDir/runs/<run id>.jsonl`.
@@ -85,10 +120,13 @@ and so do your user-level ones.
   into the commands Claude Code checks one by one, each with a suggested
   pattern. "Allow in future runs" adds it to the loop's `allowedTools` in the
   target's `factory.config.json` and commits only that file.
-- Cost is shown as the API-equivalent figure Claude Code reports. On a Claude
-  plan it counts toward usage limits rather than being billed.
-- `FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]'` swaps in a fake
-  agent that replays `FAKE_TRANSCRIPT` (see the script's header).
+- Usage is shown in the agent's unit: Claude Code's API-equivalent dollars
+  (on a Claude plan it counts toward usage limits rather than being billed),
+  or Copilot's premium requests. Units are never added together.
+- `FACTORY_CLAUDE='["node","test/fixtures/fake-claude.mjs"]'` (or
+  `FACTORY_COPILOT=…`) swaps that agent for a fake that replays
+  `FAKE_TRANSCRIPT` (see the script's header; Copilot transcripts are
+  `test/fixtures/streams/copilot-*.jsonl`).
 
 ## Running issues one after another
 
@@ -101,14 +139,15 @@ folder (an epic), or of the whole backlog, without you starting each run.
   but done: failed, stopped, timed out, or a preflight refusal (e.g. a dirty
   tree). An escalation stops it too, unless you untick "Stop when an issue
   escalates"; then it moves on to issues that don't depend on that one.
-- Optional limits: issues, dollars spent, minutes. They are checked between
+- Optional limits: issues, minutes, and spending in the issue loop's unit
+  (dollars for Claude, premium requests for Copilot). They are checked between
   issues; a running issue is never cut short by them (its own `timeoutSeconds`
   and `maxBudgetUsd` still apply).
 - "Pause after this issue" lets the current run finish, then stops. "Stop run"
   on the run page stops it now, which ends the drain as well.
 - Single runs, triage writes and pushes are refused while a drain is on.
 - API: `POST /api/targets/:name/drain` with `{ feature, maxIssues, maxCostUsd,
-  maxMinutes, stopOnEscalation }` (all optional), `POST …/drain/pause`; the
+  maxPremiumRequests, maxMinutes, stopOnEscalation }` (all optional), `POST …/drain/pause`; the
   current or last drain is `drain` on `GET /api/targets`.
 - A drain lives in the server's memory: restarting the factory ends it (the
   open run is closed as interrupted, as always).
@@ -117,13 +156,15 @@ folder (an epic), or of the whole backlog, without you starting each run.
 
 - **Triage** sets an issue's status and/or adds a dated note, committed as one
   backlog commit touching only that file.
-- **Talk it through** is a chat with an agent about the issue. Each message is
-  one `claude -p` turn in the target; the first starts a session, later ones
-  `--resume` it, so each issue keeps one conversation, across server restarts
-  too. Transcripts live in `dataDir/factory.sqlite`.
-- The chat agent can only read: `Edit`/`Write` are disallowed, other writes are
-  refused headless, MCP servers are off (`--strict-mcp-config`), and only the
-  target's project settings load. If files change anyway, the reply says which.
+- **Talk it through** is a chat with an agent (the contract's `chatAgent`)
+  about the issue. Each message is one headless turn in the target; the first
+  starts a session, later ones resume it, so each issue keeps one
+  conversation, across server restarts too. If `chatAgent` changes, the next
+  turn starts a new session. Transcripts live in `dataDir/factory.sqlite`.
+- The chat agent can only read: its write tools are denied, other writes are
+  refused headless and built-in MCP servers are off (see [Agents](#agents)).
+  If files change anyway, the reply says which. Pasted screenshots are named
+  in the prompt and, for Copilot, attached with `--attachment`.
 - It may end a reply with a `factory-triage` block proposing a note, a status,
   new issue text (above Comments) and new issues. The page shows it as a diff;
   **Apply** writes it and commits the issue plus any new issue files in one

@@ -6,7 +6,9 @@ export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/
 export type { DrainView } from "../../src/driver/drain.ts";
 import type { Run } from "../../src/driver/trace.ts";
 import type { Tone } from "../../src/core/backlog.ts";
-export type { AgentEvent } from "../../src/driver/stream.ts";
+export type { AgentEvent } from "../../src/agents/events.ts";
+export { fmtUsage, resultUsage, type Usage } from "../../src/core/usage.ts";
+export { agentLabel, agentUsageUnit } from "../../src/agents/registry.ts";
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
 import type { PlannedIssue } from "../../src/core/backlog.ts";
 
@@ -48,7 +50,6 @@ export function fmtDuration(ms: number): string {
   return `${Math.floor(m / 60)} h ${m % 60} min`;
 }
 
-export const fmtCost = (usd: number | null) => (usd === null ? "—" : `$${usd.toFixed(2)}`);
 
 /** "ready-for-agent" → "Ready for agent". */
 export function statusLabel(status: string | null): string {

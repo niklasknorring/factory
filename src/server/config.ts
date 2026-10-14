@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { isAbsolute, resolve } from "node:path";
+import { agentNames } from "../agents/registry.ts";
 
 export type Target = { name: string; path: string };
 
@@ -9,6 +10,8 @@ export type FactoryConfig = {
   /** Absolute; run history and raw agent streams live here. */
   dataDir: string;
   targets: Target[];
+  /** Per agent, the executable plus leading args; agents not named here use their default (`claude`, `copilot`). */
+  agents?: Partial<Record<string, string[]>>;
 };
 
 export type ConfigResult =
@@ -77,6 +80,26 @@ export function parseConfig(text: string, baseDir: string): ConfigResult {
     });
   }
 
+  const agents: FactoryConfig["agents"] = {};
+  if (r.agents !== undefined) {
+    if (typeof r.agents !== "object" || r.agents === null || Array.isArray(r.agents)) {
+      errors.push("agents must be an object, e.g. { \"copilot\": { \"command\": [\"/usr/local/bin/copilot\"] } }");
+    } else {
+      for (const [name, a] of Object.entries(r.agents as Record<string, unknown>)) {
+        if (!agentNames().includes(name)) {
+          errors.push(`agents.${name}: unknown agent; known ones are ${agentNames().join(", ")}`);
+          continue;
+        }
+        const command = (a as Record<string, unknown> | null)?.command;
+        if (!Array.isArray(command) || command.length === 0 || !command.every((c) => typeof c === "string" && c !== "")) {
+          errors.push(`agents.${name}.command must be a non-empty array of strings, e.g. ["${name}"]`);
+          continue;
+        }
+        agents[name] = command as string[];
+      }
+    }
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
@@ -85,6 +108,7 @@ export function parseConfig(text: string, baseDir: string): ConfigResult {
       port: port as number,
       dataDir: resolve(baseDir, dataDir as string),
       targets,
+      agents,
     },
   };
 }

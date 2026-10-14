@@ -172,7 +172,7 @@ test("history: newest first, filtered by issue, with correction counts and a lim
     // Spread start times out; createRun stamps "now".
     trace.db.prepare(`UPDATE runs SET started_at = ? WHERE id = ?`).run(new Date((t += 60_000)).toISOString(), id);
     for (let i = 0; i < corrections; i++) trace.startPhase(id, "correct");
-    trace.finishRun(id, { status, costUsd: 0.5, turns: 3 });
+    trace.finishRun(id, { status, usage: { amount: 0.5, unit: "usd" }, turns: 3 });
   };
   seed("a", ".scratch/beta/issues/01-first.md", "failed");
   seed("b", ".scratch/alpha/issues/01-annotation-anchor.md", "done");

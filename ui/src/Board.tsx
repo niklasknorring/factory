@@ -14,6 +14,7 @@ export function Board({
   canRun,
   running,
   drain,
+  agent,
 }: {
   target: string;
   plan: BacklogPlan;
@@ -23,6 +24,8 @@ export function Board({
   running: string | null;
   /** The running drain, or the last one. */
   drain: DrainView | null;
+  /** The agent the issue loop runs on. */
+  agent: string;
 }) {
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   const order = waitingOrder(plan, running);
@@ -58,7 +61,7 @@ export function Board({
         )}
       </section>
 
-      <DrainPanel target={target} plan={plan} drain={drain} canStart={canRun} go={go} />
+      <DrainPanel target={target} plan={plan} drain={drain} agent={agent} canStart={canRun} go={go} />
 
       <div className="lanes">
         {plan.lanes.map((lane) => (

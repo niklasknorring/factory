@@ -1,5 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 
+import type { Usage, UsageUnit } from "../core/usage.ts";
+
 export type ChatRole = "owner" | "agent";
 
 export type ChatMessage = {
@@ -11,7 +13,7 @@ export type ChatMessage = {
   at: string;
   /** Agent replies: the issue's hash when the turn started; a proposal is stale once the file differs. */
   issueHash: string | null;
-  costUsd: number | null;
+  usage: Usage | null;
   /** The turn failed or was stopped; `text` holds what arrived before that. */
   error: string | null;
   /** The agent changed files during the turn, which it must not do. */
@@ -22,7 +24,7 @@ export type ChatMessage = {
   images: string[];
 };
 
-/** Triage chat transcripts and their Claude sessions, in the factory's SQLite database. One session per issue. */
+/** Triage chat transcripts and their agent sessions, in the factory's SQLite database. One session per issue. */
 export class ChatStore {
   constructor(
     private db: DatabaseSync,
@@ -41,29 +43,36 @@ export class ChatStore {
     `);
     const columns = db.prepare(`PRAGMA table_info(chat_messages)`).all() as { name: string }[];
     if (!columns.some((c) => c.name === "images")) db.exec(`ALTER TABLE chat_messages ADD COLUMN images TEXT`);
+    // cost_usd holds the usage amount, usage_unit its unit (NULL: dollars, from before units).
+    if (!columns.some((c) => c.name === "usage_unit")) db.exec(`ALTER TABLE chat_messages ADD COLUMN usage_unit TEXT`);
+    const sessionColumns = db.prepare(`PRAGMA table_info(chat_sessions)`).all() as { name: string }[];
+    // NULL: a session from before other agents, which is Claude's.
+    if (!sessionColumns.some((c) => c.name === "agent")) db.exec(`ALTER TABLE chat_sessions ADD COLUMN agent TEXT`);
   }
 
-  /** The session id once a turn has started it in Claude Code; null before. */
-  session(target: string, issue: string): string | null {
-    const r = this.db.prepare(`SELECT session_id FROM chat_sessions WHERE target = ? AND issue = ?`).get(target, issue) as
-      | { session_id: string }
+  /** The session once a turn has started it in its agent, and which agent that is; null before. */
+  session(target: string, issue: string): { sessionId: string; agent: string } | null {
+    const r = this.db.prepare(`SELECT session_id, agent FROM chat_sessions WHERE target = ? AND issue = ?`).get(target, issue) as
+      | { session_id: string; agent: string | null }
       | undefined;
-    return r?.session_id ?? null;
+    return r ? { sessionId: r.session_id, agent: r.agent ?? "claude" } : null;
   }
 
-  saveSession(target: string, issue: string, sessionId: string) {
+  /** Remember a chat's session; replaces the one before (another agent took over the chat). */
+  saveSession(target: string, issue: string, sessionId: string, agent: string) {
     this.db
-      .prepare(`INSERT OR IGNORE INTO chat_sessions (target, issue, session_id, created_at) VALUES (?, ?, ?, ?)`)
-      .run(target, issue, sessionId, this.now().toISOString());
+      .prepare(`INSERT OR REPLACE INTO chat_sessions (target, issue, session_id, created_at, agent) VALUES (?, ?, ?, ?, ?)`)
+      .run(target, issue, sessionId, this.now().toISOString(), agent);
   }
 
   add(m: Omit<ChatMessage, "id" | "at" | "appliedCommit" | "images"> & { images?: string[] }): ChatMessage {
     const images = m.images?.length ? JSON.stringify(m.images) : null;
     const r = this.db
       .prepare(
-        `INSERT INTO chat_messages (target, issue, role, text, at, issue_hash, cost_usd, error, warning, images) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO chat_messages (target, issue, role, text, at, issue_hash, cost_usd, usage_unit, error, warning, images)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(m.target, m.issue, m.role, m.text, this.now().toISOString(), m.issueHash, m.costUsd, m.error, m.warning, images);
+      .run(m.target, m.issue, m.role, m.text, this.now().toISOString(), m.issueHash, m.usage?.amount ?? null, m.usage?.unit ?? null, m.error, m.warning, images);
     return this.get(Number(r.lastInsertRowid))!;
   }
 
@@ -120,7 +129,7 @@ function row(r: any): ChatMessage {
     text: r.text,
     at: r.at,
     issueHash: r.issue_hash,
-    costUsd: r.cost_usd,
+    usage: r.cost_usd === null ? null : { amount: r.cost_usd, unit: (r.usage_unit ?? "usd") as UsageUnit },
     error: r.error,
     warning: r.warning,
     appliedCommit: r.applied_commit,

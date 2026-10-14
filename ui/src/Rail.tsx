@@ -1,4 +1,4 @@
-import type { Load, TargetView, Tone } from "./api.ts";
+import { agentLabel, type Load, type TargetView, type Tone } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import type { LiveState } from "./live.ts";
 import { linkTo, type Place } from "./nav.ts";
@@ -85,7 +85,7 @@ export function targetState(t: TargetView): { tone: Tone; label: string } {
   if (!t.reachable) return { tone: "stop", label: "Folder not found" };
   switch (t.contract?.state) {
     case "valid":
-      return { tone: "ready", label: "Ready" };
+      return { tone: "ready", label: t.agent ? `Ready, runs on ${agentLabel(t.agent)}` : "Ready" };
     case "invalid":
       return { tone: "stop", label: "Contract invalid" };
     default:

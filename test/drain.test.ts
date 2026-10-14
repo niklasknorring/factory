@@ -27,11 +27,12 @@ const opts = (o: Partial<DrainOptions> = {}): DrainOptions => ({
   feature: null,
   maxIssues: null,
   maxCostUsd: null,
+  maxPremiumRequests: null,
   maxMinutes: null,
   stopOnEscalation: true,
   ...o,
 });
-const ran = (issue: string, status = "done", costUsd: number | null = 0.1): DrainedRun => ({ issue, runId: `r-${issue}`, status, costUsd });
+const ran = (issue: string, status = "done", usd: number | null = 0.1): DrainedRun => ({ issue, runId: `r-${issue}`, status, usage: usd === null ? null : { amount: usd, unit: "usd" } });
 const step = (o: Partial<DrainOptions>, runs: DrainedRun[] = [], { now = 0, pauseRequested = false } = {}) =>
   nextDrainStep(plan, opts(o), { runs, startedAt: 0, pauseRequested }, now);
 
@@ -99,6 +100,14 @@ function setup({ byIssue = {}, now }: { byIssue?: Record<string, string>; now?: 
   return { path, target, trace, bus, runner, drainer, drain, status };
 }
 
+test("drain step: a dollar limit counts only dollars, a premium-request limit only premium requests", () => {
+  const copilot = (issue: string, n: number): DrainedRun => ({ issue, runId: `r-${issue}`, status: "done", usage: { amount: n, unit: "premium-requests" } });
+  assert.equal(step({ maxCostUsd: 0.25 }, [copilot("a/01", 5)]).do, "run", "premium requests are not dollars");
+  assert.equal(step({ maxPremiumRequests: 2 }, [ran("a/01", "done", 9)]).do, "run", "dollars are not premium requests");
+  const stop = step({ maxPremiumRequests: 2 }, [copilot("a/01", 1), copilot("a/02", 1)]);
+  assert.deepEqual(stop, { do: "stop", reason: "reached the limit of 2 premium requests" });
+});
+
 test("drains a feature in pick order until nothing is left, re-reading the backlog after each issue", async () => {
   const { drain, status, drainer } = setup();
   const view = await drain().finished;
@@ -106,7 +115,9 @@ test("drains a feature in pick order until nothing is left, re-reading the backl
   assert.equal(view.state, "stopped");
   assert.equal(view.stopReason, "nothing left to run");
   assert.equal(view.remaining, 0);
-  assert.ok(Math.abs(view.costUsd - 0.3) < 1e-9);
+  assert.equal(view.usage.length, 1);
+  assert.equal(view.usage[0]!.unit, "usd");
+  assert.ok(Math.abs(view.usage[0]!.amount - 0.3) < 1e-9);
   assert.deepEqual(["01-one.md", "02-two.md", "03-three.md"].map(status), ["done (2026-10-07)", "done (2026-10-07)", "done (2026-10-07)"]);
   assert.ok(!drainer.isActive("fixture"));
   // Other features were left alone.
@@ -178,7 +189,7 @@ test("API: start a drain on a feature, see it on the target, refuse a second one
   const res = await post("/api/targets/fixture/drain", { feature: "gamma", maxIssues: 2 });
   assert.equal(res.status, 201);
   const { drain } = (await res.json()) as any;
-  assert.deepEqual(drain.options, { feature: "gamma", maxIssues: 2, maxCostUsd: null, maxMinutes: null, stopOnEscalation: true });
+  assert.deepEqual(drain.options, { feature: "gamma", maxIssues: 2, maxCostUsd: null, maxPremiumRequests: null, maxMinutes: null, stopOnEscalation: true });
 
   assert.equal((await post("/api/targets/fixture/drain", { feature: "gamma" })).status, 409);
   const single = await post("/api/targets/fixture/runs", { issue: ".scratch/beta/issues/01-first.md" });

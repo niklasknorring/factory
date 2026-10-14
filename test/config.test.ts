@@ -55,3 +55,11 @@ test("reports invalid JSON and a missing targets array", () => {
   assert.match(errors("{nope")[0]!, /not valid JSON/);
   assert.match(errors("{}")[0]!, /targets must be an array/);
 });
+
+test("agents name each agent's executable; unknown agents and empty commands are refused", () => {
+  assert.deepEqual(ok(JSON.stringify({ targets: [] })).agents, {});
+  assert.deepEqual(ok(JSON.stringify({ targets: [], agents: { copilot: { command: ["/opt/bin/copilot"] } } })).agents, { copilot: ["/opt/bin/copilot"] });
+  const e = errors(JSON.stringify({ targets: [], agents: { codex: { command: ["codex"] }, claude: { command: [] } } }));
+  assert.ok(e.some((m) => /agents\.codex: unknown agent; known ones are claude, copilot/.test(m)));
+  assert.ok(e.some((m) => /agents\.claude\.command must be a non-empty array/.test(m)));
+});

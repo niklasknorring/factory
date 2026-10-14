@@ -9,7 +9,20 @@ type Denial = { tool: string; summary: string };
  * Tool calls headless mode refused, each with a pattern that would let it through next time.
  * Allowing edits the target's factory.config.json and commits only that file.
  */
-export function Denials({ target, loop, denials, running }: { target: string; loop: string; denials: Denial[]; running: boolean }) {
+export function Denials({
+  target,
+  loop,
+  agent,
+  denials,
+  running,
+}: {
+  target: string;
+  loop: string;
+  /** The run's agent; suggestions use its permission syntax. */
+  agent: string;
+  denials: Denial[];
+  running: boolean;
+}) {
   const [tools, setTools] = useState<LoopTools | null>(null);
   const [version, setVersion] = useState(0);
 
@@ -27,6 +40,7 @@ export function Denials({ target, loop, denials, running }: { target: string; lo
             key={i}
             target={target}
             loop={loop}
+            agent={agent}
             denial={d}
             tools={tools}
             running={running}
@@ -45,6 +59,7 @@ export function Denials({ target, loop, denials, running }: { target: string; lo
 function DenialRow({
   target,
   loop,
+  agent,
   denial,
   tools,
   running,
@@ -52,12 +67,13 @@ function DenialRow({
 }: {
   target: string;
   loop: string;
+  agent: string;
   denial: Denial;
   tools: LoopTools | null;
   running: boolean;
   onAllowed: () => void;
 }) {
-  const parts = suggestPatterns(denial.tool, denial.summary);
+  const parts = suggestPatterns(denial.tool, denial.summary, agent);
   return (
     <li className="denial">
       <span className="denial-call">

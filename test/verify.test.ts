@@ -52,7 +52,7 @@ test("truthful work passes every gate and the run is done", async () => {
     gate_passes: true,
   });
   assert.equal(run.commits.length, 1);
-  assert.equal(run.costUsd, 0.1);
+  assert.deepEqual(run.usage, { amount: 0.1, unit: "usd" });
 });
 
 test("a claim the diff doesn't back fails envelope_matches_diff, and one correction fixes it", async () => {
@@ -63,7 +63,7 @@ test("a claim the diff doesn't back fails envelope_matches_diff, and one correct
   const detail = trace.gateResults(run.id).find((g) => g.name === "envelope_matches_diff")!.detail;
   assert.match(detail, /claimed but not changed: src\/ghost\.ts/);
   assert.equal(gates(1).envelope_matches_diff, true);
-  assert.equal(run.costUsd, 0.2, "cost adds up over the agent and its correction");
+  assert.ok(run.usage?.unit === "usd" && Math.abs(run.usage.amount - 0.2) < 1e-9, "cost adds up over the agent and its correction");
 });
 
 test("the correction resumes the same session with the failed checks in its prompt", async () => {
