@@ -1,6 +1,6 @@
 # Triage and intake chat on Copilot
 
-Status: needs-triage
+Status: done (2026-10-14)
 
 Depends on 04.
 
@@ -21,3 +21,14 @@ loop's agent, or a contract-level `chatAgent`; decide in triage).
 
 - Chat tests run against the Copilot fake: first turn, resumed turn, image
   turn, a turn that wrote a file is flagged.
+
+## Comments
+
+2026-10-14 — Built with `chatAgent` (contract, default the issue loop's
+agent). Copilot chat flags: `--deny-tool=write`, `--excluded-tools=create`
+and `edit`, `--allow-tool=shell(git log)` and other read-only commands,
+`--allow-all-urls` (as Claude's chat allows WebFetch), `--disable-builtin-mcps`
+(user-level MCP servers from ~/.copilot still load: Copilot has no flag to
+turn all of them off). Images are attached with `--attachment` and named in
+the prompt. Sessions remember their agent; a changed `chatAgent` starts a new
+session with the first prompt.

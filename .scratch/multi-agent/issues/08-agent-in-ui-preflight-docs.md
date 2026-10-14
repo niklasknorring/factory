@@ -1,6 +1,6 @@
 # Agent shown in the UI, preflight, docs
 
-Status: needs-triage
+Status: done (2026-10-14)
 
 Depends on 04.
 
@@ -19,3 +19,12 @@ Depends on 04.
 
 - Preflight test with a missing binary.
 - `npm run shots`-style browser check of a Copilot run page (fake agent).
+
+## Comments
+
+2026-10-14 — Built. Run page: Agent row (label, model), Cost (dollars) or
+Usage (premium requests); empty permission mode no longer shown. History:
+Agent column, Usage column. Rail: "Ready, runs on <agent>". Preflight
+refuses a run whose agent program isn't on PATH (looked up, never run, so
+the login isn't checked). README: an Agents section. Browser-checked with
+a fake Copilot agent: run page desktop and 390 px, history, board.

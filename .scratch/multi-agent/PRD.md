@@ -119,3 +119,13 @@ are visible, how a skill is invoked from `-p`, and exit codes.
   JSON output is too thin.
 - Running the factory on Windows (process groups are POSIX).
 - Targets' loop skills: each target makes its own loop work for Copilot.
+
+## Comments
+
+2026-10-14 — 01–08 done; 09 (first real run) is with the owner. Open
+questions decided while building:
+
+- Agent per loop in the contract only (no UI toggle); `chatAgent` for chats.
+- The existing `allowedTools` / `disallowedTools` fields, in the loop's
+  agent's syntax, checked by that agent.
+- `--allow-all-tools` is not needed for `-p` (01), so it stays refused.

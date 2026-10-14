@@ -1,6 +1,6 @@
 # `agent` per loop, agent binaries in factory.json
 
-Status: ready-for-agent
+Status: done (2026-10-14)
 
 Depends on 02.
 
@@ -21,3 +21,12 @@ Depends on 02.
 - A contract without `agent` behaves as today.
 - Unknown agent name → contract error listing the known ones.
 - Tests for each validation error.
+
+## Comments
+
+2026-10-14 — Built. `loops.<name>.agent` (default `claude`), checked by
+that agent's `checkLoop`; plus `chatAgent` (default: the `issue` loop's
+agent). `factory.json` `agents.<name>.command`; `FACTORY_<AGENT>` env vars
+for fakes (`FACTORY_CLAUDE` unchanged). Runs store `agent`. Also: tool
+patterns and models starting with `-` are refused for every agent (they
+would be read as flags).

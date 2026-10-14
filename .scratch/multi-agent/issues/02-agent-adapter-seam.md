@@ -1,6 +1,6 @@
 # Agent adapter seam (Claude only, no behaviour change)
 
-Status: ready-for-agent
+Status: done (2026-10-14)
 
 Independent.
 
@@ -28,3 +28,17 @@ stop and stderr capture, which are agent-independent.
   adapter (and the default adapter name).
 - A fake second adapter in a test runs an issue end to end through the
   runner with its own argv and line format.
+
+## Comments
+
+2026-10-14 — Built. `src/agents/`: `types.ts` (`AgentAdapter`: args,
+loopFlags, chatFlags, checkLoop, parser, usageUnit, capabilities),
+`events.ts` (the factory's `AgentEvent`), `claude.ts` (the old stream.ts
+parser plus the flags from contract.ts and chat.ts), `registry.ts`.
+`localExecutor` takes per-agent commands and builds argv through the adapter;
+runner and chat parse with a fresh `adapter.parser()` per process.
+Acceptance, as met: the "fake second adapter" is the real Copilot adapter
+driven end to end against the fake CLI (`test/copilot-run.test.ts`).
+`stream-json` and `--allowedTools` now appear only in `src/agents/`; the
+word "claude" also remains as the default agent name (registry, trace and
+chat store defaults for older rows) and in comments.

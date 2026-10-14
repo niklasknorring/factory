@@ -1,6 +1,6 @@
 # First real Copilot run
 
-Status: needs-triage
+Status: ready-for-human
 
 Depends on 05, 06, 07, 08.
 
@@ -16,3 +16,11 @@ real model, end to end.
   lands on the target's `main`.
 - Usage and duration recorded; denials allowed where sensible; surprises
   filed as new issues.
+
+## Comments
+
+2026-10-14 — Everything it depends on is done. Needs you: pick a trivial
+issue in a target, set its `issue` loop to `"agent": "copilot"` with
+Copilot patterns in `allowedTools` (e.g. `shell(npm run)`, `shell(git add)`,
+`shell(git commit)`, `write`), make sure the target's loop skill is in
+`.github/skills/` or `.claude/skills/`, and Run it from the UI.
