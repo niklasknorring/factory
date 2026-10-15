@@ -18,6 +18,7 @@ import { imageType, isImageName, parseImages } from "../core/chat-images.ts";
 import { commitFiles, fetchRemote, pushBranch, pushState, type PushResult, type PushState } from "../driver/push.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
+import type { AgentLimitsView, LimitsBoard } from "../driver/limits.ts";
 import type { FactoryConfig } from "./config.ts";
 import { knownStatuses, loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
@@ -61,6 +62,7 @@ export type AppDeps = {
   drainer?: Drainer;
   trace?: TraceStore;
   chat?: { service: ChatService; store: ChatStore };
+  limits?: LimitsBoard;
   today?: () => string;
 };
 
@@ -106,7 +108,7 @@ function isoToday(): string {
 }
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, today = isoToday }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
@@ -116,6 +118,9 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name) || !!drainer?.isActive(name);
 
   app.get("/api/health", (c) => c.json({ ok: true }));
+
+  // Each agent's provider quota (session, week, month) and what the factory's runs used of it.
+  app.get("/api/agents/limits", async (c) => c.json<AgentLimitsView[]>(limits ? await limits.view() : []));
 
   // Read on every request: the contract lives in another repo and may change at any time.
   app.get("/api/targets", (c) =>

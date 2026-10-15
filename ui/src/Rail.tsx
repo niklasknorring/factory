@@ -1,3 +1,4 @@
+import { AgentLimits } from "./AgentLimits.tsx";
 import { agentLabel, type Load, type TargetView, type Tone } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import type { LiveState } from "./live.ts";
@@ -77,6 +78,8 @@ export function Rail({
           })}
         </ul>
       )}
+
+      <AgentLimits />
     </aside>
   );
 }

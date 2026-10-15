@@ -8,6 +8,8 @@ import type { Run } from "../../src/driver/trace.ts";
 import type { Tone } from "../../src/core/backlog.ts";
 export type { AgentEvent } from "../../src/agents/events.ts";
 export { fmtUsage, resultUsage, type Usage } from "../../src/core/usage.ts";
+export type { AgentLimitsView, WindowSpend } from "../../src/driver/limits.ts";
+export { fmtClock, fmtPct, fmtSpan, litCells, windowView, type LimitWindow } from "../../src/core/limits.ts";
 export { agentLabel, agentUsageUnit } from "../../src/agents/registry.ts";
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
 import type { PlannedIssue } from "../../src/core/backlog.ts";

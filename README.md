@@ -106,6 +106,27 @@ and `copilot` on PATH):
 
 Preflight refuses a run whose agent program isn't there.
 
+### Agent limits
+
+The rail shows each agent's provider quota and what the factory's own runs
+used inside each window (`GET /api/agents/limits`):
+
+- **Claude Code**: the 5-hour session and the 7-day week, as `/usage` shows
+  them. Claude prints a `rate_limit_event` in every run and chat turn; the
+  factory keeps the newest one, and at start-up reads it back from the newest
+  raw run logs. So the reading is as fresh as the last Claude process; the
+  rail says how old it is. API-key logins send no windows and show none.
+- **GitHub Copilot CLI**: premium requests for the month, from
+  `gh api /copilot_internal/user` (the endpoint GitHub's own clients use; not
+  a documented API). Needs `gh` installed and logged in; asked at most once a
+  minute.
+- Pace compares the share used with the share of the window gone and projects
+  usage at reset: above 100 % means the limit comes before the reset.
+
+An adapter's `limits` says where its quota comes from: `stream` (its own
+`limits` events) or `command` (a command the driver runs and the adapter
+parses).
+
 ## Running agents
 
 "Run" on a ready issue starts the loop's agent on `"<loop command>"` in the

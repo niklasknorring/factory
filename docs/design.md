@@ -16,8 +16,18 @@ are trains, statuses are signal lamps.
 
 ## Layout
 
-Left rail: targets and run control. Main: board. Below 40rem the rail stacks
-above the board.
+Left rail: targets, run control and agent limits. Main: board. Below 40rem
+the rail stacks above the board.
+
+## Agent limits (rail)
+
+An instrument readout, not a card: one 20-cell segmented gauge per quota
+window (a cell is 5 %), the percentage in the condensed width, and a thin tick
+where the window's clock stands, so cells past the tick mean usage is ahead of
+time. The gauge takes the lamp colours as status: green within pace, amber
+near the limit or ahead of pace, red at the limit, idle once the window has
+reset since the reading. Readouts sit in a key/value grid with a fixed label
+column, so every block lines up.
 
 ## Copy
 

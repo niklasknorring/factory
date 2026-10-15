@@ -2,7 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentEvent } from "../agents/events.ts";
-import type { Usage, UsageUnit } from "../core/usage.ts";
+import { addUsage, type Usage, type UsageUnit } from "../core/usage.ts";
 
 export type RunStatus = "running" | "done" | "failed" | "aborted" | "escalated" | "timed-out";
 export type PhaseName = "preflight" | "agent" | "stop-hook" | "verify" | "correct" | "escalate";
@@ -157,6 +157,23 @@ export class TraceStore {
 
   rawPath(runId: string) {
     return join(this.rawDir, `${runId}.jsonl`);
+  }
+
+  /** The newest runs across all targets, newest first. */
+  recentRuns(limit: number): Run[] {
+    return (this.db.prepare(`SELECT * FROM runs ORDER BY started_at DESC LIMIT ?`).all(limit) as Record<string, any>[]).map(toRun);
+  }
+
+  /** What one agent's runs started since `since` (ISO) used, in that agent's unit, and how many there were. */
+  usageSince(agent: string, since: string): { usage: Usage | null; runs: number } {
+    const rows = this.db
+      .prepare(`SELECT cost_usd, usage_unit FROM runs WHERE COALESCE(agent, 'claude') = ? AND started_at >= ?`)
+      .all(agent, since) as { cost_usd: number | null; usage_unit: string | null }[];
+    let usage: Usage | null = null;
+    for (const r of rows) {
+      if (r.cost_usd !== null) usage = addUsage(usage, { amount: r.cost_usd, unit: (r.usage_unit ?? "usd") as UsageUnit });
+    }
+    return { usage, runs: rows.length };
   }
 
   getRun(id: string): Run | null {

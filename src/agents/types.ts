@@ -1,4 +1,5 @@
 import type { LoopSpec } from "../core/contract.ts";
+import type { LimitsReading } from "../core/limits.ts";
 import type { UsageUnit } from "../core/usage.ts";
 import type { AgentEvent } from "./events.ts";
 
@@ -37,4 +38,12 @@ export interface AgentAdapter {
   checkLoop(loop: LoopSpec, at: string): string[];
   /** A parser for one process's output, line by line. Fresh per process: some formats need state. */
   parser(sessionId: string): (line: string) => AgentEvent[];
+  /**
+   * Where the provider's quota (session, weekly, monthly limits) comes from: `limits` events in the
+   * agent's own output, or a command the driver runs and whose stdout `parse` reads. Data only: the
+   * UI bundles adapters, so they can't spawn anything themselves.
+   */
+  readonly limits:
+    | { from: "stream"; source: string }
+    | { from: "command"; source: string; command: string[]; parse(stdout: string): LimitsReading | null };
 }

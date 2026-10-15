@@ -11,6 +11,7 @@ import { localExecutor } from "../driver/executor.ts";
 import { Runner } from "../driver/runner.ts";
 import { Drainer } from "../driver/drain.ts";
 import { TraceStore } from "../driver/trace.ts";
+import { LimitsBoard } from "../driver/limits.ts";
 import { ChatService } from "../driver/chat.ts";
 import { ChatStore } from "../driver/chat-store.ts";
 
@@ -38,12 +39,17 @@ for (const name of agentNames()) {
   if (env) commands[name] = JSON.parse(env) as string[];
 }
 const executor = localExecutor(commands);
-const runner = new Runner({ trace, executor, bus });
+const limits = new LimitsBoard({ trace });
+limits.seed();
+const runner = new Runner({ trace, executor, bus, limits });
 const drainer = new Drainer({ runner, bus });
 const chatStore = new ChatStore(trace.db);
-const chat = { store: chatStore, service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images") }) };
+const chat = {
+  store: chatStore,
+  service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images"), limits }),
+};
 
-const app = createApp(config, { bus, runner, drainer, trace, chat });
+const app = createApp(config, { bus, runner, drainer, trace, chat, limits });
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.
 app.use("/*", serveStatic({ root: "ui/dist" }));
 

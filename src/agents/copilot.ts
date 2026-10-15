@@ -1,4 +1,5 @@
 import type { LoopSpec } from "../core/contract.ts";
+import type { LimitWindow, LimitsReading } from "../core/limits.ts";
 import { clip, num, str, type AgentEvent } from "./events.ts";
 import type { AgentAdapter } from "./types.ts";
 
@@ -82,7 +83,64 @@ export const copilotAdapter: AgentAdapter = {
   },
 
   parser: (sessionId) => copilotParser(sessionId),
+
+  // Copilot CLI prints no quota. GitHub's own clients read it from this endpoint (not a documented
+  // API, so it may change); `gh` brings the login.
+  limits: { from: "command", source: "GitHub (gh api)", command: ["gh", "api", "/copilot_internal/user"], parse: copilotQuota },
 };
+
+/**
+ * `gh api /copilot_internal/user`, recorded 2026-10-15 on an individual plan: `copilot_plan`,
+ * `quota_reset_date_utc`, and `quota_snapshots.premium_interactions` with `entitlement`,
+ * `quota_remaining`, `percent_remaining`, `unlimited`, `overage_permitted`, `overage_count`.
+ */
+export function copilotQuota(stdout: string): LimitsReading | null {
+  let j: any;
+  try {
+    j = JSON.parse(stdout);
+  } catch {
+    return null;
+  }
+  const p = j?.quota_snapshots?.premium_interactions;
+  if (typeof p !== "object" || p === null) return null;
+
+  const resetsAt = str(j.quota_reset_date_utc) || null;
+  const facts: LimitsReading["facts"] = [];
+  if (str(j.copilot_plan)) facts.push({ label: "Plan", value: str(j.copilot_plan) });
+  if (p.unlimited === true) {
+    facts.push({ label: "Premium requests", value: "unlimited" });
+    return { windows: [], facts };
+  }
+
+  const total = num(p.entitlement);
+  const left = num(p.quota_remaining);
+  const pctLeft = num(p.percent_remaining);
+  const used = pctLeft !== null ? (100 - pctLeft) / 100 : total && left !== null ? (total - left) / total : null;
+  if (used === null) return null;
+  const overageCount = num(p.overage_count) ?? 0;
+  facts.push({
+    label: "Overage",
+    value: p.overage_permitted === true ? (overageCount > 0 ? `allowed, ${overageCount} used` : "allowed") : "not allowed",
+  });
+
+  const window: LimitWindow = {
+    id: "premium_interactions",
+    label: "Premium requests (month)",
+    used,
+    resetsAt,
+    lengthMs: resetsAt ? monthBefore(resetsAt) : null,
+    ...(total !== null && left !== null ? { count: { used: Math.round((total - left) * 10) / 10, total, unit: "premium requests" } } : {}),
+  };
+  return { windows: [window], facts };
+}
+
+/** The length of the monthly window that ends at `iso`. */
+function monthBefore(iso: string): number {
+  const end = new Date(iso);
+  const start = new Date(end);
+  start.setUTCMonth(start.getUTCMonth() - 1);
+  return end.getTime() - start.getTime();
+}
 
 /** Lines that only animate an interactive UI: deltas, background-task pings. */
 const NOISE = new Set([

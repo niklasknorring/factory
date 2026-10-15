@@ -15,6 +15,7 @@ import type { AgentProcess, Executor } from "./executor.ts";
 import { verify as realVerify, type Verification, type VerifyInput } from "./gates.ts";
 import { commitsSince, git, stashAll } from "./git.ts";
 import { preflight as realPreflight, type PreflightResult } from "./preflight.ts";
+import type { LimitsBoard } from "./limits.ts";
 import type { PhaseName, Run, TraceStore } from "./trace.ts";
 
 export type StartRequest = { target: Target; contract: TargetContract; issue: PlannedIssue; loop?: string };
@@ -51,6 +52,8 @@ export type RunnerDeps = {
   today?: () => string;
   /** How often to look for a stalled agent. */
   stallCheckMs?: number;
+  /** Gets the quota readings agents report mid-run. */
+  limits?: LimitsBoard;
 };
 
 /**
@@ -237,6 +240,7 @@ export class Runner {
       trace.appendRaw(ctx.run.id, line);
       for (const ev of parse(line)) {
         trace.addEvent(ctx.run.id, phase, ev);
+        if (ev.kind === "limits") this.deps.limits?.note(ctx.agent.name, ev.reading);
         if (ev.kind === "result" && result === undefined) result = ev;
         if (ev.kind === "result" && tailPhase === null && ctx.agent.capabilities.stopHook) {
           trace.endPhase(agentPhase, ev.ok ? "done" : "failed");

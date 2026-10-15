@@ -1,3 +1,4 @@
+import type { LimitsReading } from "../core/limits.ts";
 import type { Usage } from "../core/usage.ts";
 
 /**
@@ -23,6 +24,8 @@ export type AgentEvent =
       /** Tool calls headless mode refused because nothing allowed them. */
       permissionDenials: { tool: string; summary: string }[];
     }
+  /** The provider's quota as the agent reported it mid-stream (Claude's rate_limit_event). */
+  | { kind: "limits"; reading: LimitsReading }
   | { kind: "other"; type: string; subtype?: string };
 
 export type ResultEvent = Extract<AgentEvent, { kind: "result" }>;

@@ -1,4 +1,5 @@
 import type { LoopSpec } from "../core/contract.ts";
+import type { LimitWindow, LimitsReading } from "../core/limits.ts";
 import { clip, num, str, type AgentEvent } from "./events.ts";
 import type { AgentAdapter } from "./types.ts";
 
@@ -67,7 +68,58 @@ export const claudeAdapter: AgentAdapter = {
   },
 
   parser: () => parseStreamLine,
+  limits: { from: "stream", source: "the last Claude run or chat" },
 };
+
+const HOUR = 3_600_000;
+/** Claude's quota windows, as `/usage` shows them. Unknown ones still show, under their own name. */
+const WINDOWS: Record<string, { label: string; lengthMs: number }> = {
+  five_hour: { label: "Session (5 h)", lengthMs: 5 * HOUR },
+  seven_day: { label: "Week (7 d)", lengthMs: 168 * HOUR },
+  seven_day_opus: { label: "Week (7 d), Opus", lengthMs: 168 * HOUR },
+  seven_day_sonnet: { label: "Week (7 d), Sonnet", lengthMs: 168 * HOUR },
+};
+
+/**
+ * A `rate_limit_event`'s `rate_limit_info`, recorded from claude 2.1.29x on a subscription:
+ * `{ status, rateLimitType, utilization?, resetsAt (epoch s), overageStatus?, overageDisabledReason?,
+ * isUsingOverage, unifiedWindows: { five_hour: { utilization, resetsAt }, seven_day: {…} } }`.
+ * Null when it carries no window (API-key logins send `{}`).
+ */
+export function claudeLimits(info: any): LimitsReading | null {
+  if (typeof info !== "object" || info === null) return null;
+  const type = str(info.rateLimitType);
+  const unified: [string, any][] =
+    typeof info.unifiedWindows === "object" && info.unifiedWindows !== null ? Object.entries(info.unifiedWindows) : [];
+  if (unified.length === 0 && type && num(info.utilization) !== null) unified.push([type, info]);
+
+  const windows = unified.flatMap(([id, w]): LimitWindow[] => {
+    const used = num(w?.utilization);
+    if (used === null) return [];
+    const reset = num(w?.resetsAt);
+    const known = WINDOWS[id];
+    return [
+      {
+        id,
+        label: known?.label ?? id.replace(/_/g, " "),
+        used,
+        resetsAt: reset === null ? null : new Date(reset * 1000).toISOString(),
+        lengthMs: known?.lengthMs ?? null,
+        ...(id === type && str(info.status) ? { status: str(info.status) } : {}),
+      },
+    ];
+  });
+  if (windows.length === 0) return null;
+
+  const facts: LimitsReading["facts"] = [];
+  const overage = str(info.overageStatus);
+  if (overage) {
+    const reason = str(info.overageDisabledReason).replace(/_/g, " ");
+    facts.push({ label: "Extra usage", value: reason ? `${overage}, ${reason}` : overage });
+  }
+  if (info.isUsingOverage === true) facts.push({ label: "Now drawing on", value: "extra usage" });
+  return { windows, facts };
+}
 
 /**
  * Claude Code's `--output-format stream-json` events, reduced to what the factory shows and stores.
@@ -133,6 +185,11 @@ export function parseStreamLine(line: string): AgentEvent[] {
             : [],
         },
       ];
+    }
+
+    case "rate_limit_event": {
+      const reading = claudeLimits(e.rate_limit_info);
+      return reading ? [{ kind: "limits", reading }] : [{ kind: "other", type: "rate_limit_event" }];
     }
 
     default:

@@ -1793,3 +1793,96 @@ kbd {
 .drain-status {
   color: var(--ink-soft);
 }
+
+/* Agent limits: one segmented gauge per quota window, read like an instrument. */
+.limits-agent {
+  margin-top: calc(var(--space) * 1.5);
+  padding-top: var(--space);
+  border-top: 1px solid var(--rule);
+}
+
+.limits-agent-name {
+  margin: 0 0 var(--space);
+  font-size: var(--step-0);
+  font-weight: 600;
+}
+
+.gauge {
+  margin: 0 0 calc(var(--space) * 2);
+}
+
+.gauge-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space);
+}
+
+.gauge-label {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.gauge-pct {
+  font-size: var(--step-2);
+  font-weight: 700;
+  font-stretch: 75%;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.gauge-bar {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(20, 1fr);
+  gap: 2px;
+  height: 0.75rem;
+  margin: calc(var(--space) * 0.5) 0 var(--space);
+}
+
+.cell {
+  background: var(--rule);
+  border-radius: 1px;
+}
+
+.cell-on { background: var(--ink); }
+.gauge-running .cell-on { background: var(--lamp-running); }
+.gauge-stop .cell-on { background: var(--lamp-stop); }
+.gauge-idle .cell-on { background: var(--lamp-idle); }
+
+/* Where the window's clock stands: cells left of it are on pace, cells past it are ahead. */
+.gauge-tick {
+  position: absolute;
+  top: -4px;
+  bottom: -4px;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--panel);
+}
+
+.limits-read {
+  display: grid;
+  /* Fixed label column, so every block in the panel lines up. */
+  grid-template-columns: 5.5rem 1fr;
+  gap: 0.125rem var(--space);
+  margin: 0;
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+}
+
+.limits-read > div { display: contents; }
+.limits-read dt { color: var(--ink-soft); }
+.limits-read dd { margin: 0; }
+
+.limits-status {
+  display: flex;
+  align-items: center;
+  gap: calc(var(--space) * 0.75);
+}
+
+.limits-source {
+  margin: var(--space) 0 0;
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}

@@ -13,6 +13,7 @@ import { withImages, type PastedImage } from "../core/chat-images.ts";
 import type { ChatMessage, ChatStore } from "./chat-store.ts";
 import type { AgentProcess, Executor } from "./executor.ts";
 import { dirtyFiles, git } from "./git.ts";
+import type { LimitsBoard } from "./limits.ts";
 import { addUsage, type Usage } from "../core/usage.ts";
 
 /** What a turn in progress has done so far, for the page. Lives in memory only. */
@@ -104,6 +105,8 @@ export class ChatService {
       today?: () => string;
       /** Where pasted images are kept. Without it, messages with images are refused. */
       imagesDir?: string;
+      /** Gets the quota readings agents report mid-turn. */
+      limits?: LimitsBoard;
     },
   ) {}
 
@@ -229,6 +232,8 @@ export class ChatService {
           turn.live.text = turn.live.text ? `${turn.live.text}\n\n${e.text}` : e.text;
         } else if (e.kind === "result") {
           result = { text: e.text, usage: addUsage(null, e.usage), ok: e.ok, subtype: e.subtype };
+        } else if (e.kind === "limits") {
+          this.deps.limits?.note(agent.name, e.reading);
         }
         changed();
       }
