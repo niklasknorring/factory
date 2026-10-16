@@ -4,7 +4,11 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { createApp } from "../src/server/app.ts";
+import { localExecutor } from "../src/driver/executor.ts";
+import { Runner as RealRunner, type RunnerDeps } from "../src/driver/runner.ts";
+import { TraceStore } from "../src/driver/trace.ts";
 import { parseContract } from "../src/core/contract.ts";
 import type { Runner } from "../src/driver/runner.ts";
 import { FIX, gitOut, gitTarget } from "./helpers.ts";
@@ -157,4 +161,56 @@ test("commit these: only the listed files, with the owner's message", async () =
   assert.equal(gitOut(t.path, "show", "--name-only", "--format=", "HEAD"), "a.txt");
   assert.deepEqual((await t.state(false)).dirty, ["b.txt"]);
   assert.equal((await commit(["a.txt"])).status, 409, "a file that no longer has changes is refused");
+});
+
+/** setup() plus a real runner on the fake agent; `outcome` is what verification says about the run. */
+function withRunner(outcome: "done" | "failed") {
+  const t = setup();
+  Object.assign(process.env, { FAKE_TRANSCRIPT: join(FIX, "streams/read-title.jsonl"), FAKE_EXIT: "0", FAKE_DELAY_MS: "0" });
+  const verify: RunnerDeps["verify"] = async () => ({
+    results: [{ name: "stub", passed: outcome === "done", detail: "" }],
+    envelope: { issue: ".scratch/beta/issues/01-first.md", outcome: "done", commit: null, filesChanged: [], checks: [], question: null },
+  });
+  const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-api-")));
+  const runner = new RealRunner({ trace, verify, stopGraceMs: 300, executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]) });
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [{ name: "t", path: t.path }] }, { runner, trace });
+  const run = async (body: object) => {
+    const r = await app.request("/api/targets/t/runs", { method: "POST", headers: json, body: JSON.stringify({ issue: ".scratch/beta/issues/01-first.md", ...body }) });
+    const { run } = (await r.json()) as any;
+    assert.equal(r.status, 201);
+    for (let i = 0; i < 200 && trace.getRun(run.id)!.status === "running"; i++) await sleep(20);
+    // The push follows the run; wait until the target is free again.
+    for (let i = 0; i < 100 && ((await (await t.app.request("/api/targets/t/push")).json()) as any).pushing; i++) await sleep(20);
+    await sleep(100);
+    return trace.getRun(run.id)!.status;
+  };
+  return { ...t, run, pushApp: app };
+}
+
+test("push when done: a successful run pushes the target's commits", async () => {
+  const t = withRunner("done");
+  t.commitHere("a.txt", "a");
+  assert.equal(await t.run({ pushWhenDone: true }), "done");
+  assert.equal(t.remoteLog()[0], "add a.txt");
+});
+
+test("push when done: off by default and when false", async () => {
+  const t = withRunner("done");
+  t.commitHere("a.txt", "a");
+  assert.equal(await t.run({}), "done");
+  assert.equal(await t.run({ pushWhenDone: false }), "done");
+  assert.notEqual(t.remoteLog()[0], "add a.txt");
+});
+
+test("push when done: a run that does not end done pushes nothing", async () => {
+  const t = withRunner("failed");
+  t.commitHere("a.txt", "a");
+  assert.notEqual(await t.run({ pushWhenDone: true }), "done");
+  assert.notEqual(t.remoteLog()[0], "add a.txt");
+});
+
+test("push when done must be a boolean", async () => {
+  const t = withRunner("done");
+  const r = await t.pushApp.request("/api/targets/t/runs", { method: "POST", headers: json, body: JSON.stringify({ issue: ".scratch/beta/issues/01-first.md", pushWhenDone: "yes" }) });
+  assert.equal(r.status, 400);
 });

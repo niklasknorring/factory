@@ -117,6 +117,42 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   const lastPush = new Map<string, PushResult>();
   const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name) || !!drainer?.isActive(name);
 
+  // Fetch, rebase, gate, push, with the target marked busy meanwhile. Shared by the Push tab and push-when-done.
+  const runPush = async (name: string, path: string, contract: Parameters<typeof pushBranch>[1]): Promise<PushResult> => {
+    pushing.add(name);
+    bus?.publish({ type: "targets-changed" });
+    try {
+      const gateMs = (contract.loops.issue?.timeoutSeconds ?? 1800) * 1000;
+      const r = await pushBranch(path, contract, { gateTimeoutMs: gateMs });
+      lastPush.set(name, r);
+      return r;
+    } finally {
+      pushing.delete(name);
+      bus?.publish({ type: "targets-changed" });
+      bus?.publish({ type: "backlog-changed", target: name });
+    }
+  };
+
+  // Push-when-done: after a successful run or drain, push with the same checks as the Push tab. Never throws;
+  // a refusal or failure is left in `lastPush` for the Push tab.
+  const pushAfter = async (name: string): Promise<void> => {
+    const fail = (detail: string, head: string | null = null) => {
+      lastPush.set(name, { ok: false, steps: [{ name: "push", ok: false, detail }], pushed: [], head });
+      bus?.publish({ type: "targets-changed" });
+    };
+    try {
+      const t = pushTarget(name);
+      if (!t.ok) return;
+      const s = await pushState(t.target.path, t.contract);
+      if (!s.onBranch) return fail(`not pushed after the run: the target is not on ${t.contract.branch}`, s.head);
+      if (s.dirty.length) return fail(`not pushed after the run: ${s.dirty.length} uncommitted file(s)`, s.head);
+      if (!s.ahead.length && !s.behind.length) return;
+      await runPush(name, t.target.path, t.contract);
+    } catch (e) {
+      fail(`push after the run crashed: ${(e as Error).message}`);
+    }
+  };
+
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   // Each agent's provider quota (session, week, month) and what the factory's runs used of it.
@@ -169,8 +205,9 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
 
   app.post("/api/targets/:name/runs", async (c) => {
     if (!runner || !trace) return c.json({ errors: ["this server was started without a runner"] }, 503);
-    const body = (await c.req.json().catch(() => null)) as { issue?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; pushWhenDone?: unknown } | null;
     if (typeof body?.issue !== "string") return c.json({ errors: ['send {"issue": "<path>"}'] }, 400);
+    if (body.pushWhenDone !== undefined && typeof body.pushWhenDone !== "boolean") return c.json({ errors: ["pushWhenDone must be true or false"] }, 400);
     const b = backlogOf(c.req.param("name"));
     if (!b.ok) return c.json({ errors: b.errors }, b.status);
     const issue = b.plan.issues.find((i) => i.path === body.issue);
@@ -182,6 +219,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
     const started = await runner.start({ target: b.target, contract: contract.contract, issue });
     if (!started.ok) return c.json({ errors: started.reasons, dirty: started.dirty, run: started.run }, 409);
+    if (body.pushWhenDone && contract.contract.push) void started.finished.then((run) => (run.status === "done" ? pushAfter(b.target.name) : undefined));
     return c.json({ run: started.run }, 201);
   });
 
@@ -191,6 +229,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     const body = ((await c.req.json().catch(() => null)) ?? {}) as Record<string, unknown>;
     const options = drainOptionsOf(body);
     if (!options.ok) return c.json({ errors: options.errors }, 400);
+    if (body.pushWhenDone !== undefined && typeof body.pushWhenDone !== "boolean") return c.json({ errors: ["pushWhenDone must be true or false"] }, 400);
     const b = backlogOf(c.req.param("name"));
     if (!b.ok) return c.json({ errors: b.errors }, b.status);
     const { feature } = options.options;
@@ -200,6 +239,11 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (pushing.has(b.target.name)) return c.json({ errors: ["a push is in progress on this target; drain when it is over"] }, 409);
     const started = drainer.start(b.target, options.options);
     if (!started.ok) return c.json({ errors: started.reasons }, 409);
+    // Only a drain where every run ended done counts as success; anything else leaves its commits for the owner to look at.
+    const contract = loadContract(b.target.path);
+    if (body.pushWhenDone && contract.state === "valid" && contract.contract.push) {
+      void started.finished.then((d) => (d.runs.length > 0 && d.runs.every((r) => r.status === "done") ? pushAfter(b.target.name) : undefined));
+    }
     return c.json({ drain: started.drain }, 201);
   });
 
@@ -559,18 +603,8 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
       ...(s.head !== body.head ? ["new commits arrived since you looked; review them and push again"] : []),
     ];
     if (reasons.length) return c.json({ errors: reasons }, 409);
-    pushing.add(name);
-    bus?.publish({ type: "targets-changed" });
-    try {
-      const gateMs = (t.contract.loops.issue?.timeoutSeconds ?? 1800) * 1000;
-      const r = await pushBranch(t.target.path, t.contract, { gateTimeoutMs: gateMs });
-      lastPush.set(name, r);
-      return c.json(r, r.ok ? 200 : 409);
-    } finally {
-      pushing.delete(name);
-      bus?.publish({ type: "targets-changed" });
-      bus?.publish({ type: "backlog-changed", target: name });
-    }
+    const r = await runPush(name, t.target.path, t.contract);
+    return c.json(r, r.ok ? 200 : 409);
   });
 
   app.post("/api/runs/:id/stop", (c) => {

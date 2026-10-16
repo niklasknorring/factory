@@ -28,6 +28,7 @@ export function IssuePage({
   go,
   version,
   canRun,
+  pushable,
   activeRun,
   runSignal,
   chatSignal,
@@ -39,6 +40,8 @@ export function IssuePage({
   go: (p: Place) => void;
   version: number;
   canRun: boolean;
+  /** The target's contract opts in to pushing. */
+  pushable: boolean;
   /** The target's active run, if any; it may be this issue's. */
   activeRun: { id: string; issue: string } | null;
   runSignal: number;
@@ -129,7 +132,7 @@ export function IssuePage({
                 {issue.pick.state === "pickable" &&
                   activeRun?.issue !== issue.path &&
                   (canRun ? (
-                    <RunButton target={target} issue={issue.path} go={go} />
+                    <RunButton target={target} issue={issue.path} go={go} pushable={pushable} />
                   ) : (
                     <span>Another run is active on this target.</span>
                   ))}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { agentUsageUnit, fmtUsage, post, type BacklogPlan, type DrainView } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { linkTo, type Place } from "./nav.ts";
+import { PushWhenDone, usePushWhenDone } from "./PushWhenDone.tsx";
 
 const ALL = "";
 
@@ -15,6 +16,7 @@ export function DrainPanel({
   drain,
   agent,
   canStart,
+  pushable,
   go,
 }: {
   target: string;
@@ -23,13 +25,15 @@ export function DrainPanel({
   /** The issue loop's agent: the spending limit is in its unit. */
   agent: string;
   canStart: boolean;
+  /** The target's contract opts in to pushing. */
+  pushable: boolean;
   go: (p: Place) => void;
 }) {
   const active = drain && drain.state !== "stopped";
   return (
     <section className="drain" aria-labelledby="drain-title">
       <h3 id="drain-title">Run one after another</h3>
-      {active ? <Progress target={target} drain={drain} go={go} /> : canStart && <DrainForm target={target} plan={plan} agent={agent} />}
+      {active ? <Progress target={target} drain={drain} go={go} /> : canStart && <DrainForm target={target} plan={plan} agent={agent} pushable={pushable} />}
       {drain && drain.state === "stopped" && <LastDrain target={target} drain={drain} go={go} />}
     </section>
   );
@@ -106,7 +110,8 @@ function LastDrain({ target, drain, go }: { target: string; drain: DrainView; go
   );
 }
 
-function DrainForm({ target, plan, agent }: { target: string; plan: BacklogPlan; agent: string }) {
+function DrainForm({ target, plan, agent, pushable }: { target: string; plan: BacklogPlan; agent: string; pushable: boolean }) {
+  const [pushWhenDone] = usePushWhenDone();
   const usd = agentUsageUnit(agent) === "usd";
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   // Features with something that can run now, in pick order; the first is the default.
@@ -139,6 +144,7 @@ function DrainForm({ target, plan, agent }: { target: string; plan: BacklogPlan;
       maxPremiumRequests: usd ? null : limit(maxRequests),
       maxMinutes: limit(maxMinutes),
       stopOnEscalation,
+      ...(pushable ? { pushWhenDone } : {}),
     });
     setBusy(false);
     setErrors(r.state === "error" ? r.errors : []);
@@ -187,6 +193,7 @@ function DrainForm({ target, plan, agent }: { target: string; plan: BacklogPlan;
         <input type="checkbox" checked={stopOnEscalation} onChange={(e) => setStopOnEscalation(e.target.checked)} />
         Stop when an issue escalates
       </label>
+      {pushable && <PushWhenDone what="what was built" />}
       <p className="drain-actions">
         <span className="run-button">
           <button type="submit" disabled={busy}>

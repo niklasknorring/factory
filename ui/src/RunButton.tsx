@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { Run } from "./api.ts";
 import type { Place } from "./nav.ts";
+import { PushWhenDone, usePushWhenDone } from "./PushWhenDone.tsx";
 
 type Refusal = { errors: string[]; dirty?: string[] };
 
@@ -10,12 +11,16 @@ export function RunButton({
   issue,
   go,
   compact = false,
+  pushable = false,
 }: {
   target: string;
   issue: string;
   go: (p: Place) => void;
   compact?: boolean;
+  /** The target's contract opts in to pushing: offer push-when-done. */
+  pushable?: boolean;
 }) {
+  const [pushWhenDone] = usePushWhenDone();
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<Refusal | null>(null);
 
@@ -26,7 +31,7 @@ export function RunButton({
       const res = await fetch(`/api/targets/${encodeURIComponent(target)}/runs`, {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ issue }),
+        body: JSON.stringify({ issue, ...(pushable ? { pushWhenDone } : {}) }),
       });
       const body = (await res.json().catch(() => ({}))) as { run?: Run } & Partial<Refusal>;
       if (res.ok && body.run) return go({ target, view: "board", issue: null, run: body.run.id });
@@ -43,6 +48,7 @@ export function RunButton({
       <button type="button" onClick={start} disabled={busy}>
         {busy ? "Checking…" : compact ? "Run" : "Run this issue"}
       </button>
+      {pushable && !compact && <PushWhenDone what="this issue" />}
       {refusal && (
         <span className="run-refusal" role="alert">
           <strong>Not started.</strong>

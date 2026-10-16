@@ -15,6 +15,7 @@ export function Board({
   running,
   drain,
   agent,
+  pushable,
 }: {
   target: string;
   plan: BacklogPlan;
@@ -26,6 +27,8 @@ export function Board({
   drain: DrainView | null;
   /** The agent the issue loop runs on. */
   agent: string;
+  /** The target's contract opts in to pushing. */
+  pushable: boolean;
 }) {
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   const order = waitingOrder(plan, running);
@@ -61,7 +64,7 @@ export function Board({
         )}
       </section>
 
-      <DrainPanel target={target} plan={plan} drain={drain} agent={agent} canStart={canRun} go={go} />
+      <DrainPanel target={target} plan={plan} drain={drain} agent={agent} canStart={canRun} pushable={pushable} go={go} />
 
       <div className="lanes">
         {plan.lanes.map((lane) => (
@@ -80,7 +83,7 @@ export function Board({
                       next={i.path === order[0]}
                       running={i.path === running}
                       link={open(i)}
-                      run={canRun && i.pick.state === "pickable" ? <RunButton target={target} issue={i.path} go={go} compact /> : null}
+                      run={canRun && i.pick.state === "pickable" ? <RunButton target={target} issue={i.path} go={go} compact pushable={pushable} /> : null}
                     />
                   ))}
                 </ul>
