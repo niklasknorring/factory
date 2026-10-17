@@ -57,6 +57,12 @@ export type TargetContract = {
   chatAgent: string;
   branch: string;
   backlogCommitPrefix: string;
+  /**
+   * Opt-in: how this target writes "waits on an issue in another target". An issue filed together
+   * with a blocker elsewhere gets `blockedStatus` and `blockedByLine` (with `{path}` = the
+   * blocker's path relative to this target's root, usually starting "../").
+   */
+  crossLink?: { blockedStatus: string; blockedByLine: string };
   /** Opt-in: the factory may push `branch` to this remote, after `gate` passes when set. */
   push?: { remote: string; gate?: string };
 };
@@ -228,10 +234,21 @@ export function parseContract(text: string): ContractResult {
     push = { remote, ...(gate ? { gate } : {}) };
   }
 
+  let crossLink: TargetContract["crossLink"];
+  if (raw.crossLink !== undefined) {
+    const c = isObject(raw.crossLink) ? raw.crossLink : (errors.push("crossLink must be an object"), {} as Record<string, unknown>);
+    const blockedStatus = str(c.blockedStatus, "crossLink.blockedStatus");
+    const blockedByLine = str(c.blockedByLine, "crossLink.blockedByLine");
+    if (blockedStatus && !status.neverPick.includes(blockedStatus)) errors.push(`crossLink.blockedStatus "${blockedStatus}" must be in status.neverPick`);
+    if (blockedByLine && !blockedByLine.includes("{path}")) errors.push("crossLink.blockedByLine must contain {path}");
+    if (blockedByLine.includes("\n")) errors.push("crossLink.blockedByLine must be one line");
+    crossLink = { blockedStatus, blockedByLine };
+  }
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
-    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, backlogCommitPrefix, ...(push ? { push } : {}) },
+    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, backlogCommitPrefix, ...(crossLink ? { crossLink } : {}), ...(push ? { push } : {}) },
   };
 }
 

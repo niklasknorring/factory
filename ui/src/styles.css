@@ -1341,6 +1341,21 @@ kbd {
   background: var(--paper);
 }
 
+.proposal-part {
+  display: grid;
+  gap: var(--space);
+}
+
+.proposal-part + .proposal-part {
+  padding-top: var(--space);
+  border-top: 1px solid var(--rule);
+}
+
+.proposal-target {
+  margin: 0;
+  font-weight: 600;
+}
+
 .proposal-head {
   display: flex;
   align-items: center;

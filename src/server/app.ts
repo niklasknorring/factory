@@ -12,14 +12,14 @@ import { editIssue } from "../driver/issue-edit.ts";
 import { lastComment } from "../core/issue-writer.ts";
 import { lineDiff, type DiffLine } from "../core/line-diff.ts";
 import { withoutProposal } from "../core/triage-proposal.ts";
-import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService } from "../driver/chat.ts";
+import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService, type FilingTarget, type Peer } from "../driver/chat.ts";
 import { slugOf } from "../core/new-issue.ts";
 import { imageType, isImageName, parseImages } from "../core/chat-images.ts";
 import { commitFiles, fetchRemote, pushBranch, pushState, type PushResult, type PushState } from "../driver/push.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
 import type { AgentLimitsView, LimitsBoard } from "../driver/limits.ts";
-import type { FactoryConfig } from "./config.ts";
+import { peersOf, type FactoryConfig } from "./config.ts";
 import { knownStatuses, loadContract } from "../core/contract.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
 import type { DrainOptions } from "../core/drain.ts";
@@ -68,10 +68,16 @@ export type AppDeps = {
 
 /** A reply's proposal as the page shows it: what Apply would change now, or why it can't. */
 export type ProposalView =
-  /** `feature` is set on intake proposals: the folder the new issues go to. */
-  | { state: "ready"; diff: DiffLine[]; newFiles: { path: string; text: string }[]; feature?: string; runnable?: boolean }
+  /**
+   * `feature` is set on intake proposals: the folder the new issues go to. `newFiles` and `feature`
+   * are the draft's own target's (empty when it files only elsewhere); `others` are the grouped
+   * targets' parts. `runnable` is true when any part has an issue that can run.
+   */
+  | { state: "ready"; diff: DiffLine[]; newFiles: { path: string; text: string }[]; feature?: string; runnable?: boolean; others?: ProposalPart[] }
   | { state: "applied"; commit: string }
   | { state: "blocked"; reason: string };
+
+export type ProposalPart = { target: string; feature: string; newFiles: { path: string; text: string }[]; runnable: boolean };
 
 export type ChatMessageView = ChatMessage & { prose: string; proposal: ProposalView | null };
 export type ChatView = { messages: ChatMessageView[]; live: ChatLive | null };
@@ -85,12 +91,22 @@ export type IntakeInfo = {
   pickable: string[];
   /** Existing feature folders, for the folder field. */
   features: string[];
+  /** Targets grouped with this one that an intake proposal can also file in, with their feature folders. */
+  peers: { name: string; features: string[] }[];
   /** A starting body for the form, in the contract's headings. */
   template: string;
 };
 
 /** A new issue written from the UI, and the run started on it when one was asked for. */
-export type CreatedView = { commit: string; files: string[]; run?: { id: string }; runRefused?: string[] };
+export type CreatedView = {
+  commit: string;
+  files: string[];
+  /** One entry per target, when the proposal filed in more than one. */
+  parts?: { target: string; commit: string; files: string[] }[];
+  /** `target` is set when the run is in a grouped target rather than the draft's own. */
+  run?: { id: string; target?: string };
+  runRefused?: string[];
+};
 
 /** The Push tab: where the branch stands, and the last push from this server, if any. */
 export type PushView = PushState & { pushing: boolean; last: PushResult | null };
@@ -435,8 +451,16 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (!b.ok) return b;
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return { ok: false as const, status: 409 as const, errors: ["the contract is invalid"] };
-    return { ok: true as const, target: b.target, plan: b.plan, contract: contract.contract, chat };
+    const own: FilingTarget = { name: b.target.name, path: b.target.path, contract: contract.contract };
+    // A grouped target that can't be read right now is left out: nothing can be filed there.
+    const peers = peersOf(config, b.target.name).flatMap((p): Peer[] => {
+      const pb = backlogOf(p.name);
+      const pc = loadContract(p.path);
+      return pb.ok && pc.state === "valid" ? [{ name: p.name, path: p.path, contract: pc.contract, issues: pb.plan.issues }] : [];
+    });
+    return { ok: true as const, target: b.target, plan: b.plan, contract: contract.contract, chat, own, peers };
   };
+  const featuresOf = (issues: PlannedIssue[]) => [...new Set(issues.map((i) => i.feature).filter((f): f is string => !!f))];
   const draftOf = (v: unknown) => (typeof v === "string" && /^[a-z0-9-]{8,64}$/.test(v) ? v : null);
 
   /** After new issues are committed: start a run on the first that can run, if asked. */
@@ -454,6 +478,17 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     return started.ok ? { run: { id: started.run.id } } : { runRefused: started.reasons };
   };
 
+  /** The same across a filing's targets: the first run that starts, in the order the targets were filed. */
+  const runFirstOf = async (own: string, created: { target: string; files: string[] }[]): Promise<Pick<CreatedView, "run" | "runRefused">> => {
+    const refused: string[] = [];
+    for (const part of created) {
+      const r = await runFirst(part.target, part.files);
+      if (r.run) return { run: part.target === own ? r.run : { ...r.run, target: part.target } };
+      refused.push(...(r.runRefused ?? []).map((why) => (created.length > 1 ? `${part.target}: ${why}` : why)));
+    }
+    return { runRefused: refused };
+  };
+
   app.get("/api/targets/:name/intake/info", (c) => {
     const t = intakeTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
@@ -465,7 +500,8 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
       drafts,
       statuses: knownStatuses(t.contract),
       pickable: t.contract.status.pickable,
-      features: [...new Set(t.plan.issues.map((i) => i.feature).filter((f): f is string => !!f))],
+      features: featuresOf(t.plan.issues),
+      peers: t.peers.map((p) => ({ name: p.name, features: featuresOf(p.issues) })),
       template: `## What\n\n\n\n${t.contract.acceptance}\n\n- \n\n${t.contract.comments}\n`,
     } satisfies IntakeInfo);
   });
@@ -480,10 +516,28 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
       if (m.role !== "agent") return { ...m, prose: m.text, proposal: null };
       const prose = withoutProposal(m.text);
       if (m.appliedCommit) return { ...m, prose, proposal: { state: "applied", commit: m.appliedCommit } };
-      const p = intakePreviewOf(t.target.path, t.contract, m, today());
+      const p = intakePreviewOf(t.own, t.peers, m, today());
       if (p.ok) {
-        const runnable = p.plan.files.some((f) => t.contract.status.pickable.includes(t.contract.status.pattern.exec(f.text)?.[1] ?? ""));
-        return { ...m, prose, proposal: { state: "ready", diff: [], newFiles: p.plan.files, feature: p.feature, runnable } };
+        const contracts = new Map([t.own, ...t.peers].map((x) => [x.name, x.contract]));
+        const parts = p.parts.map((part): ProposalPart => {
+          const c = contracts.get(part.target)!;
+          const runnable = part.files.some((f) => c.status.pickable.includes(c.status.pattern.exec(f.text)?.[1] ?? ""));
+          return { target: part.target, feature: part.feature, newFiles: part.files, runnable };
+        });
+        const mine = parts.find((x) => x.target === t.own.name);
+        const others = parts.filter((x) => x !== mine);
+        return {
+          ...m,
+          prose,
+          proposal: {
+            state: "ready",
+            diff: [],
+            newFiles: mine?.newFiles ?? [],
+            feature: mine?.feature ?? "",
+            runnable: parts.some((x) => x.runnable),
+            ...(others.length ? { others } : {}),
+          },
+        };
       }
       return { ...m, prose, proposal: p.error === "this reply has no proposal" ? null : { state: "blocked", reason: p.error } };
     });
@@ -498,7 +552,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
     const draft = body!.draft === undefined ? randomUUID() : draftOf(body!.draft);
     if (!draft) return c.json({ errors: ["that is not a draft id"] }, 400);
-    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, said.text, said.images);
+    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, said.text, said.images, t.peers);
     return r.ok ? c.json({ draft }, 202) : c.json({ errors: [r.error] }, 409);
   });
 
@@ -521,18 +575,34 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   });
 
   app.post("/api/targets/:name/intake/apply", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; message?: unknown; feature?: unknown; run?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; message?: unknown; feature?: unknown; folders?: unknown; run?: unknown } | null;
     const draft = draftOf(body?.draft);
-    if (!draft || typeof body?.message !== "number") return c.json({ errors: ['send {"draft": "<id>", "message": <reply id>, "feature": "<folder>", "run": true}'] }, 400);
+    if (!draft || typeof body?.message !== "number") return c.json({ errors: ['send {"draft": "<id>", "message": <reply id>, "feature": "<folder>", "folders": {"<other target>": "<folder>"}, "run": true}'] }, 400);
     if (body.feature !== undefined && typeof body.feature !== "string") return c.json({ errors: ["feature must be a folder name"] }, 400);
+    const folders: Record<string, string> = {};
+    if (body.folders !== undefined) {
+      const f = body.folders;
+      if (typeof f !== "object" || f === null || Array.isArray(f) || !Object.values(f).every((v) => typeof v === "string")) {
+        return c.json({ errors: ["folders must map a target name to a folder name"] }, 400);
+      }
+      Object.assign(folders, f);
+    }
     const t = intakeTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    if (busy(t.target.name)) return c.json({ errors: ["a run is active on this target; apply when it is over"] }, 409);
+    const own = (body.feature as string | undefined)?.trim();
+    if (own) folders[t.own.name] = own;
     if (t.chat.service.isActive(t.target.name, intakeKey(draft))) return c.json({ errors: ["the agent is still answering; apply when it is done"] }, 409);
-    const r = await t.chat.service.applyIntake(t.target, t.contract, draft, body.message, (body.feature as string | undefined)?.trim() || undefined);
+    // Every target the proposal files in must be idle, not only this one.
+    const reply = t.chat.store.get(body.message);
+    const preview = reply ? intakePreviewOf(t.own, t.peers, reply, today(), folders) : null;
+    const involved = preview?.ok ? preview.parts.map((p) => p.target) : [t.target.name];
+    const busyOne = involved.find((n) => busy(n));
+    if (busyOne) return c.json({ errors: [`a run is active on ${busyOne}; apply when it is over`] }, 409);
+    const r = await t.chat.service.applyIntake(t.own, t.peers, draft, body.message, folders);
     if (!r.ok) return c.json({ errors: [r.error] }, 409);
-    const started = body.run === true ? await runFirst(t.target.name, r.files) : {};
-    return c.json({ commit: r.commit, files: r.files, ...started } satisfies CreatedView);
+    const created = r.parts ?? [{ target: t.target.name, files: r.files }];
+    const started = body.run === true ? await runFirstOf(t.target.name, created) : {};
+    return c.json({ commit: r.commit, files: r.files, ...(r.parts ? { parts: r.parts } : {}), ...started } satisfies CreatedView);
   });
 
   app.post("/api/targets/:name/issues", async (c) => {

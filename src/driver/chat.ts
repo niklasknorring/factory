@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { agentFor } from "../agents/registry.ts";
 import type { AgentAdapter } from "../agents/types.ts";
@@ -8,6 +8,7 @@ import { coalesce } from "../server/events.ts";
 import { knownStatuses, type TargetContract } from "../core/contract.ts";
 import { parseProposal, planProposal } from "../core/triage-proposal.ts";
 import { issueFolder, parseIntake, planNewIssues, type NewIssuesPlan } from "../core/new-issue.ts";
+import { planFiling, type FiledPart, type FilingPart } from "../core/filing.ts";
 import type { PlannedIssue } from "../core/backlog.ts";
 import { withImages, type PastedImage } from "../core/chat-images.ts";
 import type { ChatMessage, ChatStore } from "./chat-store.ts";
@@ -58,7 +59,28 @@ ${ownerText}`;
 export const intakeKey = (draft: string) => `intake:${draft}`;
 export const isIntakeKey = (key: string) => key.startsWith("intake:");
 
-export function intakePrompt(contract: TargetContract, issues: PlannedIssue[], ownerText: string): string {
+/** A target grouped with the draft's own: what the agent needs to know to file issues there. */
+export type FilingTarget = { name: string; path: string; contract: TargetContract };
+export type Peer = FilingTarget & { issues: PlannedIssue[] };
+
+function peersPrompt(peers: Peer[]): string {
+  const lines = peers.map((p) => {
+    const features = [...new Set(p.issues.map((i) => i.feature).filter(Boolean))];
+    const wait = p.contract.crossLink ? `can wait on other targets' issues (use "blockedBy")` : `has no cross-target convention, so its issues can't be blocked by another target's`;
+    return `- ${p.name} (${p.path}): backlog ${p.contract.backlog}; ${features.length ? `feature folders ${features.join(", ")}` : "no feature folders yet"}; statuses ${knownStatuses(p.contract).join(", ")}; ${wait}.`;
+  });
+  return `
+This repository is grouped with other targets that the same work often touches. You may read them too:
+${lines.join("\n")}
+
+When the work spans targets, file each target's part in the same proposal. Put this repository's issues in "feature" and "newIssues" as above (leave them out if everything belongs elsewhere), and add one part per other target:
+  "also": [{ "target": "<name>", "feature": "<folder>", "newIssues": [...] }]
+Each part follows that target's own backlog format and statuses; read one of its issues first. Slugs must be unique across the whole proposal.
+When an issue can't start until an issue in another target is done, give it "blockedBy": [{ "target": "<name>", "slug": "<the other issue's slug>" }]. The factory then writes the status and the "blocked by" line in that target's own words, so don't write them yourself. Within one target, use "Depends on" as usual.
+`;
+}
+
+export function intakePrompt(contract: TargetContract, issues: PlannedIssue[], ownerText: string, peers: Peer[] = []): string {
   const statuses = knownStatuses(contract);
   const ready = contract.status.pickable[0] ?? statuses[0];
   const human = contract.status.human.length ? contract.status.human : statuses.filter((s) => s !== ready);
@@ -84,14 +106,20 @@ How this chat works:
 
 Use "${ready}" only when an agent can build the issue without further decisions; otherwise ${human.map((s) => `"${s}"`).join(" or ")}. Use only these statuses: ${statuses.join(", ")}.
 The factory adds the title and status lines, and numbers new issues after the highest number in the folder, in the order listed. Refer to earlier issues in the same proposal by those numbers.
-
+${peers.length ? peersPrompt(peers) : ""}
 The owner says:
 
 ${ownerText}`;
 }
 
+/** How a chat talks to its agent: the first prompt, what to say when the subject changed, and extra folders it may read. */
+type ChatPrompts = { first: (text: string) => string; hash: (() => string) | null; changedNote: string; readDirs?: string[] };
+
 export type SendResult = { ok: true } | { ok: false; error: string };
-export type ApplyResult = { ok: true; commit: string; files: string[] } | { ok: false; error: string };
+/** `commit` and `files` are the draft's own target's, or the first target's when it files only elsewhere; `parts` has every target's. */
+export type ApplyResult =
+  | { ok: true; commit: string; files: string[]; parts?: { target: string; commit: string; files: string[] }[] }
+  | { ok: false; error: string };
 
 export class ChatService {
   #live = new Map<string, { live: ChatLive; proc: AgentProcess | null; stopped: boolean }>();
@@ -149,8 +177,14 @@ export class ChatService {
     draft: string,
     text: string,
     images: PastedImage[] = [],
+    peers: Peer[] = [],
   ): SendResult {
-    return this.#begin(target, agentFor(contract.chatAgent), intakeKey(draft), text, images, { first: (t) => intakePrompt(contract, issues, t), hash: null, changedNote: "" });
+    return this.#begin(target, agentFor(contract.chatAgent), intakeKey(draft), text, images, {
+      first: (t) => intakePrompt(contract, issues, t, peers),
+      hash: null,
+      changedNote: "",
+      readDirs: peers.map((p) => p.path),
+    });
   }
 
   #begin(
@@ -159,7 +193,7 @@ export class ChatService {
     chatKey: string,
     text: string,
     images: PastedImage[],
-    prompts: { first: (text: string) => string; hash: (() => string) | null; changedNote: string },
+    prompts: ChatPrompts,
   ): SendResult {
     const k = key(target.name, chatKey);
     if (this.#live.has(k)) return { ok: false, error: "the agent is still answering; wait or stop it" };
@@ -191,7 +225,7 @@ export class ChatService {
     issue: string,
     text: string,
     attachments: string[],
-    prompts: { first: (text: string) => string; hash: (() => string) | null; changedNote: string },
+    prompts: ChatPrompts,
     turn: { live: ChatLive; proc: AgentProcess | null; stopped: boolean },
   ) {
     const { store, executor, timeoutMs = 15 * 60_000 } = this.deps;
@@ -210,7 +244,7 @@ export class ChatService {
     let result: { text: string; usage: Usage | null; ok: boolean; subtype: string } | null = null;
     let started = false;
     // The images folder is readable in every turn, so the agent can look back at earlier screenshots.
-    const flags = agent.chatFlags({ readDirs: this.deps.imagesDir ? [this.deps.imagesDir] : [] });
+    const flags = agent.chatFlags({ readDirs: [...(this.deps.imagesDir ? [this.deps.imagesDir] : []), ...(prompts.readDirs ?? [])] });
     const proc = executor.start({ agent, cwd: target.path, prompt, sessionId, resume: !!existing, flags, attachments, session: "chat" });
     const parse = agent.parser(sessionId);
     turn.proc = proc;
@@ -303,26 +337,46 @@ export class ChatService {
   }
 
   /**
-   * Write and commit the new issues an intake reply proposes, in `feature` when the owner chose
-   * another folder. Only the new files are committed.
+   * Write and commit the new issues an intake reply proposes, one backlog commit per target and
+   * only the new files. `folders` maps a target to the feature folder the owner chose instead of
+   * the agent's. If a later target's commit fails, the earlier ones are taken back, so a proposal
+   * lands everywhere or nowhere.
    */
-  async applyIntake(
-    target: { name: string; path: string },
-    contract: TargetContract,
-    draft: string,
-    messageId: number,
-    feature?: string,
-  ): Promise<ApplyResult> {
+  async applyIntake(own: FilingTarget, peers: FilingTarget[], draft: string, messageId: number, folders: Record<string, string> = {}): Promise<ApplyResult> {
     const { store, today = isoToday } = this.deps;
     const m = store.get(messageId);
-    if (!m || m.target !== target.name || m.issue !== intakeKey(draft) || m.role !== "agent") return { ok: false, error: "no such reply in this draft" };
-    const preview = intakePreviewOf(target.path, contract, m, today(), feature);
+    if (!m || m.target !== own.name || m.issue !== intakeKey(draft) || m.role !== "agent") return { ok: false, error: "no such reply in this draft" };
+    const preview = intakePreviewOf(own, peers, m, today(), folders);
     if (!preview.ok) return { ok: false, error: preview.error };
-    const r = await commitNewFiles(target.path, contract, preview.plan.files);
-    if (!r.ok) return r;
-    store.markApplied(m.id, r.commit);
-    this.#changed(target.name, m.issue);
-    return r;
+    const byName = new Map([own, ...peers].map((t) => [t.name, t]));
+
+    const done: { target: FilingTarget; commit: string; files: string[] }[] = [];
+    for (const part of preview.parts) {
+      const t = byName.get(part.target)!;
+      const r = await commitNewFiles(t.path, t.contract, part.files);
+      if (r.ok) {
+        done.push({ target: t, commit: r.commit, files: r.files });
+        continue;
+      }
+      const failed = await Promise.all(done.map((d) => takeBackCommit(d.target.path, d.commit, d.files)));
+      const stuck = done.filter((_, i) => !failed[i]).map((d) => `${d.target.name} (${d.commit})`);
+      return {
+        ok: false,
+        error: `${preview.parts.length > 1 ? `${part.target}: ` : ""}${r.error}${
+          done.length ? (stuck.length ? `. Could not take back the commit(s) already made in ${stuck.join(", ")}; remove them by hand` : ". Nothing was filed in the other targets") : ""
+        }`,
+      };
+    }
+    const first = done.find((d) => d.target.name === own.name) ?? done[0]!;
+    const label = done.length === 1 ? first.commit : done.map((d) => `${d.target.name} ${d.commit}`).join(", ");
+    store.markApplied(m.id, label);
+    this.#changed(own.name, m.issue);
+    return {
+      ok: true,
+      commit: first.commit,
+      files: first.files,
+      ...(done.length > 1 ? { parts: done.map((d) => ({ target: d.target.name, commit: d.commit, files: d.files })) } : {}),
+    };
   }
 
   /** Drop a draft's transcript and session. Refused while its agent is answering. */
@@ -362,18 +416,44 @@ export function previewOf(targetPath: string, contract: TargetContract, m: ChatM
   return { ok: true, plan, current };
 }
 
-export type IntakePreview =
-  | { ok: true; plan: Extract<NewIssuesPlan, { ok: true }>; feature: string }
-  | { ok: false; error: string; feature?: string };
+/** One target's share of an intake proposal, in the folder it would go to now. */
+export type PreviewPart = FiledPart & { feature: string };
+export type IntakePreview = { ok: true; parts: PreviewPart[] } | { ok: false; error: string };
 
-/** What applying an intake reply would write now, in `feature` or the folder the agent proposed. */
-export function intakePreviewOf(targetPath: string, contract: TargetContract, m: ChatMessage, today: string, feature?: string): IntakePreview {
-  const parsed = parseIntake(m.text, knownStatuses(contract));
+/**
+ * What applying an intake reply would write now: the draft's own target first, then the others in
+ * the order the agent listed them. `folders` overrides a target's proposed feature folder.
+ */
+export function intakePreviewOf(own: FilingTarget, peers: FilingTarget[], m: ChatMessage, today: string, folders: Record<string, string> = {}): IntakePreview {
+  const peer = new Map(peers.map((p) => [p.name, p]));
+  const parsed = parseIntake(m.text, knownStatuses(own.contract), (t) => (peer.has(t) ? knownStatuses(peer.get(t)!.contract) : undefined));
   if (!parsed) return { ok: false, error: "this reply has no proposal" };
   if (!parsed.ok) return { ok: false, error: `the proposal can't be applied: ${parsed.errors.join("; ")}` };
   if (m.appliedCommit) return { ok: false, error: `already applied in ${m.appliedCommit}` };
-  const chosen = feature ?? parsed.proposal.feature;
-  return planInFolder(targetPath, contract, chosen, parsed.proposal.newIssues, today);
+
+  const { proposal } = parsed;
+  const wanted = [
+    ...(proposal.newIssues.length ? [{ name: own.name, target: own as FilingTarget | undefined, feature: proposal.feature, newIssues: proposal.newIssues }] : []),
+    ...proposal.also.map((p) => ({ name: p.target, target: peer.get(p.target), feature: p.feature, newIssues: p.newIssues })),
+  ];
+  const parts: FilingPart[] = [];
+  for (const w of wanted) {
+    if (!w.target) {
+      const why =
+        w.name === own.name
+          ? "put this target's issues in feature and newIssues, not in also"
+          : `"${w.name}" is not grouped with ${own.name}${peers.length ? `; the grouped targets are ${peers.map((p) => p.name).join(", ")}` : ", which has no grouped targets"}`;
+      return { ok: false, error: `the proposal can't be applied: ${why}` };
+    }
+    const feature = (folders[w.target.name] ?? w.feature).trim();
+    const folder = issueFolder(w.target.contract, feature);
+    if (!folder.ok) return { ok: false, error: `${wanted.length > 1 ? `${w.target.name}: ` : ""}${folder.error}` };
+    const dir = join(w.target.path, folder.dir);
+    parts.push({ target: w.target.name, root: w.target.path, contract: w.target.contract, feature, newIssues: w.newIssues, siblings: existsSync(dir) ? readdirSync(dir) : [] });
+  }
+  const plan = planFiling({ parts, today });
+  if (!plan.ok) return { ok: false, error: `the issues can't be written: ${plan.errors.join("; ")}` };
+  return { ok: true, parts: plan.parts.map((p, i) => ({ ...p, feature: parts[i]!.feature })) };
 }
 
 /** Plan new issues in a feature folder as it is on disk now. */
@@ -383,7 +463,7 @@ export function planInFolder(
   feature: string,
   newIssues: Parameters<typeof planNewIssues>[0]["newIssues"],
   today: string,
-): IntakePreview {
+): { ok: true; plan: Extract<NewIssuesPlan, { ok: true }>; feature: string } | { ok: false; error: string; feature?: string } {
   const folder = issueFolder(contract, feature);
   if (!folder.ok) return { ok: false, error: folder.error, feature };
   const dir = join(targetPath, folder.dir);
@@ -391,6 +471,34 @@ export function planInFolder(
   const plan = planNewIssues({ contract, feature, newIssues, today, siblings });
   if (!plan.ok) return { ok: false, error: `the issues can't be written: ${plan.errors.join("; ")}`, feature };
   return { ok: true, plan, feature };
+}
+
+/**
+ * Undo a commit `commitNewFiles` made, while it is still the tip: the commit goes, its files go,
+ * anything else staged stays. False when it could not be undone (someone committed since).
+ */
+export async function takeBackCommit(targetPath: string, sha: string, paths: string[]): Promise<boolean> {
+  const head = await git(targetPath, ["rev-parse", "--short", "HEAD"]);
+  if (!head.ok || head.out.trim() !== sha) return false;
+  const back = await git(targetPath, ["reset", "-q", "--soft", "HEAD~1"]);
+  if (!back.ok) return false;
+  await git(targetPath, ["reset", "-q", "--", ...paths]);
+  removeNewFiles(targetPath, paths);
+  return true;
+}
+
+/** Delete files the factory just made, and the folders they leave empty (git doesn't track those). */
+function removeNewFiles(targetPath: string, paths: string[]) {
+  for (const p of paths) {
+    rmSync(join(targetPath, p), { force: true });
+    for (let dir = dirname(p); dir && dir !== "."; dir = dirname(dir)) {
+      try {
+        rmdirSync(join(targetPath, dir));
+      } catch {
+        break;
+      }
+    }
+  }
 }
 
 /**
@@ -410,7 +518,7 @@ export async function commitNewFiles(targetPath: string, contract: TargetContrac
   const commit = add.ok ? await git(targetPath, ["commit", "-q", "-m", `${contract.backlogCommitPrefix} ${subject}`, "--", ...paths]) : add;
   if (!commit.ok) {
     await git(targetPath, ["reset", "-q", "--", ...paths]);
-    for (const p of paths) rmSync(join(targetPath, p), { force: true });
+    removeNewFiles(targetPath, paths);
     return { ok: false, error: `committing failed: ${commit.error}` };
   }
   const head = await git(targetPath, ["rev-parse", "--short", "HEAD"]);

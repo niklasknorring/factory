@@ -10,14 +10,24 @@ import { newIssueFiles, parseNewIssues, SLUG, type NewIssue } from "./triage-pro
  *   ```factory-intake
  *   { "feature": "ci-failures", "newIssues": [{ "slug": "...", "title": "...", "status": "...", "body": "..." }] }
  *   ```
+ *
+ * When the draft's target is grouped with others, the proposal may also file in them. `also` holds
+ * one part per other target, and an issue there (or here) can name issues in other parts it waits on:
+ *
+ *   { "feature": "...", "newIssues": [...],
+ *     "also": [{ "target": "tree-cms", "feature": "...", "newIssues": [{ ..., "blockedBy": [{ "target": "family-tree", "slug": "..." }] }] }] }
+ *
+ * `feature` and `newIssues` may be left out when all the work is in the other targets.
  */
-export type IntakeProposal = { feature: string; newIssues: NewIssue[] };
+export type IntakePart = { feature: string; newIssues: NewIssue[] };
+export type OtherPart = IntakePart & { target: string };
+export type IntakeProposal = IntakePart & { also: OtherPart[] };
 export type IntakeResult = { ok: true; proposal: IntakeProposal } | { ok: false; errors: string[] };
 
 const BLOCK = /```factory-intake[ \t]*\r?\n([\s\S]*?)\r?\n```/g;
 
 /** null when the reply has no intake block. */
-export function parseIntake(text: string, statuses: string[]): IntakeResult | null {
+export function parseIntake(text: string, statuses: string[], statusesFor: (target: string) => string[] | undefined = () => undefined): IntakeResult | null {
   const blocks = [...text.matchAll(BLOCK)];
   if (blocks.length === 0) return null;
   let raw: any;
@@ -28,10 +38,26 @@ export function parseIntake(text: string, statuses: string[]): IntakeResult | nu
   }
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { ok: false, errors: ["the proposal must be a JSON object"] };
   const errors: string[] = [];
-  if (typeof raw.feature !== "string" || !SLUG.test(raw.feature)) errors.push("feature must be a kebab-case folder name");
   const newIssues = parseNewIssues(raw.newIssues, statuses, errors);
-  if (!errors.length && newIssues.length === 0) errors.push("newIssues must hold at least one issue");
-  return errors.length ? { ok: false, errors } : { ok: true, proposal: { feature: raw.feature, newIssues } };
+  const also: OtherPart[] = [];
+  if (raw.also !== undefined && !Array.isArray(raw.also)) errors.push("also must be a list of parts, one per other target");
+  const seen = new Set<string>();
+  for (const [k, p] of (Array.isArray(raw.also) ? raw.also : []).entries()) {
+    const where = `also[${k}]`;
+    const before = errors.length;
+    if (typeof p?.target !== "string" || !p.target) errors.push(`${where}.target must name a target`);
+    else if (seen.has(p.target)) errors.push(`${where}.target "${p.target}" appears twice; put its issues in one part`);
+    else seen.add(p.target);
+    if (typeof p?.feature !== "string" || !SLUG.test(p.feature)) errors.push(`${where}.feature must be a kebab-case folder name`);
+    const issues = parseNewIssues(p?.newIssues, statusesFor(p?.target) ?? statuses, errors);
+    if (errors.length === before && issues.length === 0) errors.push(`${where}.newIssues must hold at least one issue`);
+    if (errors.length === before) also.push({ target: p.target, feature: p.feature, newIssues: issues });
+  }
+  // The draft's own part may be empty when everything is filed elsewhere.
+  const own = newIssues.length > 0 || also.length === 0;
+  if (own && (typeof raw.feature !== "string" || !SLUG.test(raw.feature))) errors.push("feature must be a kebab-case folder name");
+  if (!errors.length && newIssues.length === 0 && also.length === 0) errors.push("newIssues must hold at least one issue");
+  return errors.length ? { ok: false, errors } : { ok: true, proposal: { feature: own ? raw.feature : "", newIssues, also } };
 }
 
 export type Folder = { ok: true; dir: string } | { ok: false; error: string };

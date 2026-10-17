@@ -219,6 +219,47 @@ The **New issue** tab adds to a target's backlog without leaving the factory.
   segment, and the status line must read back with `status.pattern`.
 - Nothing is written while a run is active on the target.
 
+### Filing in several targets from one prompt
+
+Targets that belong together (tree-cms renders into family-tree, say) can be
+grouped in `factory.json`:
+
+```json
+"groups": [{ "name": "tree", "targets": ["family-tree", "tree-cms"] }]
+```
+
+A group has two or more targets, any number of groups is fine, and a target
+may be in several. An intake draft in one member can then file in every other
+member:
+
+- The agent may read the grouped targets (read-only, like its own) and ends
+  with one `factory-intake` block: `feature` / `newIssues` for this target,
+  plus `also: [{ "target": "tree-cms", "feature": "...", "newIssues": [...] }]`
+  for the others. Leave `feature` / `newIssues` out when everything belongs
+  elsewhere. Each part is checked against *that* target's contract (statuses,
+  backlog glob, numbering).
+- The proposal shows one section per target, each with its own folder field.
+  **Create** makes one backlog commit per target, only the new files. If a
+  later commit fails the earlier ones are taken back, so it lands everywhere
+  or nowhere. **Create and run** starts the loop on the first target (this
+  one first) that has an issue which can run. Every target must be idle.
+- An issue that can't start before an issue elsewhere is done says so with
+  `"blockedBy": [{ "target": "tree-cms", "slug": "export-ids" }]` (only
+  issues filed in the same proposal). The factory writes the waiting target's
+  own convention, from its contract:
+
+  ```json
+  "crossLink": { "blockedStatus": "blocked", "blockedByLine": "Blocked by {path}" }
+  ```
+
+  `blockedStatus` must be in `status.neverPick`; `{path}` is the blocker's
+  path relative to the waiting target's root (`../tree-cms/.scratch/...`). A
+  target without `crossLink` has no such convention, so a `blockedBy` on its
+  issues is refused rather than invented. Inside one target use `Depends on`.
+- What is pluggable: the group (config, no code), each target's wording
+  (`crossLink`, `backlog`, `status` in its contract), and the agent (each
+  target's `chatAgent`). Nothing in the factory names a target.
+
 ## Pushing
 
 A target can let the factory push its branch:

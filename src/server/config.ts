@@ -4,12 +4,20 @@ import { agentNames } from "../agents/registry.ts";
 
 export type Target = { name: string; path: string };
 
+/**
+ * Targets that belong together (tree-cms and family-tree). An intake chat in one member can file
+ * issues in the others. Membership is the machine's business, so it lives here, not in a contract.
+ */
+export type TargetGroup = { name: string; targets: string[] };
+
 export type FactoryConfig = {
   host: string;
   port: number;
   /** Absolute; run history and raw agent streams live here. */
   dataDir: string;
   targets: Target[];
+  /** Optional; none means no target can file into another. */
+  groups?: TargetGroup[];
   /** Per agent, the executable plus leading args; agents not named here use their default (`claude`, `copilot`). */
   agents?: Partial<Record<string, string[]>>;
 };
@@ -80,6 +88,30 @@ export function parseConfig(text: string, baseDir: string): ConfigResult {
     });
   }
 
+  const groups: TargetGroup[] = [];
+  if (r.groups !== undefined) {
+    if (!Array.isArray(r.groups)) {
+      errors.push('groups must be an array, e.g. [{ "name": "tree", "targets": ["family-tree", "tree-cms"] }]');
+    } else {
+      const names = new Set(targets.map((t) => t.name));
+      const seen = new Set<string>();
+      r.groups.forEach((g, i) => {
+        const at = `groups[${i}]`;
+        const { name, targets: members } = (typeof g === "object" && g !== null ? g : {}) as Record<string, unknown>;
+        if (typeof name !== "string" || name === "") errors.push(`${at}.name must be a non-empty string`);
+        else if (seen.has(name)) errors.push(`${at}.name "${name}" is used twice`);
+        else seen.add(name);
+        if (!Array.isArray(members) || members.length < 2 || !members.every((m) => typeof m === "string")) {
+          errors.push(`${at}.targets must list at least two target names`);
+          return;
+        }
+        for (const m of members) if (!names.has(m)) errors.push(`${at}.targets: "${m}" is not a target`);
+        if (new Set(members).size !== members.length) errors.push(`${at}.targets names a target twice`);
+        if (typeof name === "string") groups.push({ name, targets: members as string[] });
+      });
+    }
+  }
+
   const agents: FactoryConfig["agents"] = {};
   if (r.agents !== undefined) {
     if (typeof r.agents !== "object" || r.agents === null || Array.isArray(r.agents)) {
@@ -108,9 +140,17 @@ export function parseConfig(text: string, baseDir: string): ConfigResult {
       port: port as number,
       dataDir: resolve(baseDir, dataDir as string),
       targets,
+      groups,
       agents,
     },
   };
+}
+
+/** The other targets in any group `name` belongs to, in config order. */
+export function peersOf(config: Pick<FactoryConfig, "targets" | "groups">, name: string): Target[] {
+  const linked = new Set((config.groups ?? []).filter((g) => g.targets.includes(name)).flatMap((g) => g.targets));
+  linked.delete(name);
+  return config.targets.filter((t) => linked.has(t.name));
 }
 
 export function loadConfig(file: string): ConfigResult {

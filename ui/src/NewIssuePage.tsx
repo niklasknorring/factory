@@ -43,7 +43,7 @@ export function NewIssuePage({
   useEffect(() => setCreated(null), [draft]);
 
   const afterCreate = (r: Applied) => {
-    if (r.run) go({ target, view: "board", issue: null, run: r.run.id });
+    if (r.run) go({ target: r.run.target ?? target, view: "board", issue: null, run: r.run.id });
     else setCreated(r);
   };
 
@@ -68,6 +68,12 @@ export function NewIssuePage({
             Describe a problem or paste an error in the chat. The agent finds the cause in the code and proposes issues for
             you to create. If you already know what to write, use the form instead.
           </p>
+          {data && data.peers.length > 0 && (
+            <p className="new-intro">
+              {target} is grouped with {list(data.peers.map((p) => p.name))}. If the work spans them, the agent can
+              propose issues in each, and one click creates them all.
+            </p>
+          )}
         </header>
 
         {(open.length > 0 || draft) && (
@@ -111,6 +117,8 @@ export function NewIssuePage({
           intro="Paste an error or a log, or say what should change. The agent reads the code, asks what it needs to know and proposes issues. Nothing is written until you create them."
           placeholder="What's wrong, or what should change?"
           features={data?.features}
+          target={target}
+          peerFeatures={data ? Object.fromEntries(data.peers.map((p) => [p.name, p.features])) : undefined}
           onStarted={(d) => go(at(d), "replace")}
           onApplied={afterCreate}
         />
@@ -124,18 +132,21 @@ export function NewIssuePage({
 }
 
 function Created({ created, target, go }: { created: CreatedView; target: string; go: (p: Place) => void }) {
+  const parts = created.parts ?? [{ target, commit: created.commit, files: created.files }];
   return (
     <div className="created" role="status">
-      <p>
-        Created in {created.commit}:{" "}
-        {created.files.map((f, i) => (
-          <span key={f}>
-            {i > 0 && ", "}
-            <a {...linkTo({ target, view: "board", issue: f }, go)}>{f.split("/").pop()}</a>
-          </span>
-        ))}
-        .
-      </p>
+      {parts.map((part) => (
+        <p key={part.target}>
+          Created {parts.length > 1 ? `in ${part.target}, ` : ""}in {part.commit}:{" "}
+          {part.files.map((f, i) => (
+            <span key={f}>
+              {i > 0 && ", "}
+              <a {...linkTo({ target: part.target, view: "board", issue: f }, go)}>{f.split("/").pop()}</a>
+            </span>
+          ))}
+          .
+        </p>
+      ))}
       {created.runRefused && (
         <p className="run-error">The run didn't start: {created.runRefused.join("; ")}.</p>
       )}
@@ -246,6 +257,10 @@ function WriteForm({
       </form>
     </section>
   );
+}
+
+function list(names: string[]): string {
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
 function firstLine(text: string): string {

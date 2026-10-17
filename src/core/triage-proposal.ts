@@ -11,7 +11,17 @@ import { appendComment, setStatus } from "./issue-writer.ts";
  * Nothing in it is applied until the owner clicks Apply, and then only through `planProposal`,
  * which keeps the status line and the Comments section in the factory's hands.
  */
-export type NewIssue = { slug: string; title: string; status: string; body: string };
+/** A new issue in another target of the same filing, named by that target and the issue's slug. */
+export type BlockerRef = { target: string; slug: string };
+
+export type NewIssue = {
+  slug: string;
+  title: string;
+  status: string;
+  body: string;
+  /** Intake only: issues in other targets, filed in the same go, that must be done first. */
+  blockedBy?: BlockerRef[];
+};
 
 export type Proposal = {
   /** What was decided, in a sentence or two. Becomes a dated comment on the issue. */
@@ -45,7 +55,13 @@ export function parseNewIssues(list: unknown, statuses: string[], errors: string
     if (typeof n?.title !== "string" || !n.title.trim() || n.title.includes("\n")) errors.push(`${where}.title must be one line`);
     if (typeof n?.status !== "string" || !statuses.includes(n.status)) errors.push(`${where}.status must be one of ${statuses.join(", ")}`);
     if (typeof n?.body !== "string") errors.push(`${where}.body must be markdown`);
-    if (errors.length === before) out.push({ slug: n.slug, title: n.title.trim(), status: n.status, body: n.body });
+    let blockedBy: BlockerRef[] | undefined;
+    if (n?.blockedBy !== undefined) {
+      const ok = Array.isArray(n.blockedBy) && n.blockedBy.every((b: any) => typeof b?.target === "string" && b.target !== "" && typeof b?.slug === "string" && SLUG.test(b.slug));
+      if (ok) blockedBy = n.blockedBy.map((b: BlockerRef) => ({ target: b.target, slug: b.slug }));
+      else errors.push(`${where}.blockedBy must be a list of { "target": "<name>", "slug": "<kebab-case>" }`);
+    }
+    if (errors.length === before) out.push({ slug: n.slug, title: n.title.trim(), status: n.status, body: n.body, ...(blockedBy?.length ? { blockedBy } : {}) });
   }
   return out;
 }
@@ -97,6 +113,7 @@ export function parseProposal(text: string, statuses: string[]): ProposalResult 
   if (raw.status !== undefined) known(raw.status, "status");
   if (raw.body !== undefined && (typeof raw.body !== "string" || !raw.body.trim())) errors.push("body must be the issue's new text");
   const newIssues = parseNewIssues(raw.newIssues, statuses, errors);
+  if (newIssues.some((n) => n.blockedBy)) errors.push("blockedBy is for intake proposals, which can file in several targets");
   if (errors.length) return { ok: false, errors };
   return {
     ok: true,

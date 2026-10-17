@@ -35,6 +35,8 @@ export function Chat({
   placeholder = "Ask or decide something about this issue",
   label,
   features,
+  target,
+  peerFeatures,
   onStarted,
   onApplied,
 }: {
@@ -48,6 +50,9 @@ export function Chat({
   label?: string;
   /** Intake: existing feature folders, offered when choosing where new issues go. */
   features?: string[];
+  /** Intake: this chat's target, and the feature folders of the targets grouped with it. */
+  target?: string;
+  peerFeatures?: Record<string, string[]>;
   onStarted?: (draft: string) => void;
   onApplied?: (r: Applied) => void;
 }) {
@@ -177,6 +182,8 @@ export function Chat({
               api={api}
               label={label}
               features={features}
+              target={target}
+              peerFeatures={peerFeatures}
               canApply={canApply && !answering}
               onChange={refresh}
               onApplied={onApplied}
@@ -266,6 +273,8 @@ type MessageProps = {
   api: ChatApi;
   label: string | undefined;
   features: string[] | undefined;
+  target: string | undefined;
+  peerFeatures: Record<string, string[]> | undefined;
   canApply: boolean;
   onChange: () => void;
   onApplied: ((r: Applied) => void) | undefined;
@@ -318,27 +327,39 @@ function Message(props: MessageProps) {
   );
 }
 
-function ProposalBox({ m, api, label, features, canApply, onChange, onApplied }: MessageProps) {
+function ProposalBox({ m, api, label, features, target, peerFeatures, canApply, onChange, onApplied }: MessageProps) {
   const [state, setState] = useState<{ busy?: "apply" | "run"; error?: string }>({});
   const p = m.proposal!;
   const intake = p.state === "ready" && p.feature !== undefined;
-  const [folder, setFolder] = useState(p.state === "ready" ? (p.feature ?? "") : "");
+  // One section per target the proposal files in: this chat's own (when it has issues) and the others.
+  const parts: Part[] =
+    p.state === "ready" && intake
+      ? [
+          ...(p.newFiles.length ? [{ target: target ?? "", feature: p.feature!, newFiles: p.newFiles, own: true }] : []),
+          ...(p.others ?? []).map((o) => ({ ...o, own: false })),
+        ]
+      : [];
+  const [folders, setFolders] = useState<Record<string, string>>(() => Object.fromEntries(parts.map((x) => [x.target, x.feature])));
+  const folderOf = (x: Part) => (folders[x.target] ?? x.feature).trim();
 
   const apply = async (run: boolean) => {
     setState({ busy: run ? "run" : "apply" });
+    const others = Object.fromEntries(parts.filter((x) => !x.own).map((x) => [x.target, folderOf(x)]));
+    const own = parts.find((x) => x.own);
     const r = await post<Applied>(`${api.base}/apply`, {
       ...api.params,
       message: m.id,
-      ...(intake ? { feature: folder.trim(), run } : {}),
+      ...(intake ? { ...(own ? { feature: folderOf(own) } : {}), ...(Object.keys(others).length ? { folders: others } : {}), run } : {}),
     });
     setState(r.state === "error" ? { error: r.errors[0] } : {});
     if (r.state === "ready") onApplied?.(r.data);
     onChange();
   };
 
-  const count = p.state === "ready" ? p.newFiles.length : 0;
+  const count = p.state === "ready" ? (intake ? parts.reduce((n, x) => n + x.newFiles.length, 0) : p.newFiles.length) : 0;
   const issues = count === 1 ? "the issue" : `${count} issues`;
-  const moved = intake && p.state === "ready" && folder.trim() !== p.feature;
+  const multi = parts.length > 1;
+  const folderMissing = parts.some((x) => !folderOf(x));
 
   return (
     <div className="proposal" role="group" aria-label="Proposal">
@@ -362,53 +383,59 @@ function ProposalBox({ m, api, label, features, canApply, onChange, onApplied }:
       {p.state === "ready" && (
         <>
           {p.diff.length > 0 && <Diff lines={p.diff} label={label ?? "the issue"} />}
-          {p.newFiles.map((f) => (
-            <details key={f.path} className="proposal-new" open={intake && count === 1}>
-              <summary>New issue {moved ? f.path.split("/").pop()!.replace(/^\d+-/, "") : f.path.split("/").pop()}</summary>
-              <pre>{f.text}</pre>
-            </details>
-          ))}
-          {intake && (
-            <label className="proposal-folder">
-              <span>Feature folder</span>
-              <input
-                value={folder}
-                list={`folders-${m.id}`}
-                onChange={(e) => setFolder(e.target.value)}
-                spellCheck={false}
-                autoCapitalize="off"
-              />
-              <datalist id={`folders-${m.id}`}>
-                {features?.map((f) => <option key={f} value={f} />)}
-              </datalist>
-              <span className="hint">
-                {moved
-                  ? "Numbers are given in this folder when you apply. Check any “Depends on” lines."
-                  : `Goes to ${p.newFiles[0]!.path.replace(/[^/]*$/, "")}`}
-              </span>
-            </label>
-          )}
+          {!intake &&
+            p.newFiles.map((f) => (
+              <details key={f.path} className="proposal-new">
+                <summary>New issue {f.path.split("/").pop()}</summary>
+                <pre>{f.text}</pre>
+              </details>
+            ))}
+          {parts.map((x) => {
+            const moved = folderOf(x) !== x.feature;
+            return (
+              <section key={x.target} className="proposal-part" aria-label={multi ? `Issues for ${x.target}` : undefined}>
+                {multi && <h5 className="proposal-target">{x.target}{x.own ? "" : " (grouped target)"}</h5>}
+                {x.newFiles.map((f) => (
+                  <details key={f.path} className="proposal-new" open={!multi && count === 1}>
+                    <summary>New issue {moved ? f.path.split("/").pop()!.replace(/^\d+-/, "") : f.path.split("/").pop()}</summary>
+                    <pre>{f.text}</pre>
+                  </details>
+                ))}
+                <label className="proposal-folder">
+                  <span>Feature folder</span>
+                  <input
+                    value={folders[x.target] ?? x.feature}
+                    list={`folders-${m.id}-${x.target}`}
+                    onChange={(e) => setFolders({ ...folders, [x.target]: e.target.value })}
+                    spellCheck={false}
+                    autoCapitalize="off"
+                  />
+                  <datalist id={`folders-${m.id}-${x.target}`}>
+                    {(x.own ? features : peerFeatures?.[x.target])?.map((f) => <option key={f} value={f} />)}
+                  </datalist>
+                  <span className="hint">
+                    {moved
+                      ? "Numbers are given in this folder when you apply. Check any “Depends on” lines."
+                      : `Goes to ${x.newFiles[0]!.path.replace(/[^/]*$/, "")}`}
+                  </span>
+                </label>
+              </section>
+            );
+          })}
           <span className="answer-actions">
-            <button
-              type="button"
-              onClick={() => apply(false)}
-              disabled={!canApply || !!state.busy || (intake && !folder.trim())}
-            >
+            <button type="button" onClick={() => apply(false)} disabled={!canApply || !!state.busy || (intake && folderMissing)}>
               {state.busy === "apply"
                 ? "Applying…"
                 : intake
-                  ? `Create ${issues}`
+                  ? multi
+                    ? `Create ${issues} in ${parts.length} targets`
+                    : `Create ${issues}`
                   : count
                     ? `Apply and create ${issues}`
                     : "Apply"}
             </button>
             {intake && p.runnable && (
-              <button
-                type="button"
-                className="secondary"
-                onClick={() => apply(true)}
-                disabled={!canApply || !!state.busy || !folder.trim()}
-              >
+              <button type="button" className="secondary" onClick={() => apply(true)} disabled={!canApply || !!state.busy || folderMissing}>
                 {state.busy === "run" ? "Starting…" : `Create and run`}
               </button>
             )}
@@ -426,6 +453,8 @@ function ProposalBox({ m, api, label, features, canApply, onChange, onApplied }:
     </div>
   );
 }
+
+type Part = { target: string; feature: string; newFiles: { path: string; text: string }[]; own: boolean };
 
 function Diff({ lines, label }: { lines: DiffLine[]; label: string }) {
   return (

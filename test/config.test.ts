@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseConfig } from "../src/server/config.ts";
+import { parseConfig, peersOf } from "../src/server/config.ts";
 
 const ok = (text: string) => {
   const r = parseConfig(text, "/base");
@@ -62,4 +62,24 @@ test("agents name each agent's executable; unknown agents and empty commands are
   const e = errors(JSON.stringify({ targets: [], agents: { codex: { command: ["codex"] }, claude: { command: [] } } }));
   assert.ok(e.some((m) => /agents\.codex: unknown agent; known ones are claude, copilot/.test(m)));
   assert.ok(e.some((m) => /agents\.claude\.command must be a non-empty array/.test(m)));
+});
+
+test("groups link targets; peersOf is every other member of any group the target is in", () => {
+  const targets = ["a", "b", "c", "d"].map((name) => ({ name, path: `/w/${name}` }));
+  const c = ok(JSON.stringify({ targets, groups: [{ name: "tree", targets: ["a", "b"] }, { name: "ops", targets: ["b", "c"] }] }));
+  assert.deepEqual(c.groups, [{ name: "tree", targets: ["a", "b"] }, { name: "ops", targets: ["b", "c"] }]);
+  assert.deepEqual(peersOf(c, "a").map((t) => t.name), ["b"]);
+  assert.deepEqual(peersOf(c, "b").map((t) => t.name), ["a", "c"], "config order, once each");
+  assert.deepEqual(peersOf(c, "d"), []);
+  assert.deepEqual(peersOf(ok(JSON.stringify({ targets })), "a"), [], "no groups, no peers");
+});
+
+test("groups name at least two known targets, once each", () => {
+  const targets = [{ name: "a", path: "/w/a" }, { name: "b", path: "/w/b" }];
+  const e = errors(JSON.stringify({ targets, groups: [{ name: "g", targets: ["a"] }, { name: "g", targets: ["a", "zzz"] }, { name: "h", targets: ["a", "a"] }] }));
+  assert.ok(e.some((m) => /groups\[0\]\.targets must list at least two/.test(m)));
+  assert.ok(e.some((m) => /groups\[1\]\.name "g" is used twice/.test(m)));
+  assert.ok(e.some((m) => /groups\[1\]\.targets: "zzz" is not a target/.test(m)));
+  assert.ok(e.some((m) => /groups\[2\]\.targets names a target twice/.test(m)));
+  assert.match(errors(JSON.stringify({ targets, groups: {} }))[0]!, /groups must be an array/);
 });
