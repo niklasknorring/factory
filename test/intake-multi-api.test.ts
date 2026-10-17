@@ -53,14 +53,17 @@ function makeApp(o: { busy?: string; grouped?: boolean } = {}) {
       return { ok: true, run: { id: "run-1" }, finished: new Promise(() => {}) };
     },
   } as unknown as Runner;
-  const config = {
-    host: "127.0.0.1",
-    port: 4700,
-    dataDir,
-    targets: [{ name: "fixture", path: mine }, { name: "other", path: other }],
-    groups: o.grouped === false ? [] : [{ name: "pair", targets: ["fixture", "other"] }],
+  const pair = [{ name: "pair", targets: ["fixture", "other"] }];
+  const build = (groups: typeof pair) =>
+    createApp(
+      { host: "127.0.0.1", port: 4700, dataDir, targets: [{ name: "fixture", path: mine }, { name: "other", path: other }], groups },
+      { trace, runner, chat: { service, store }, today: () => "2026-10-17" },
+    );
+  let app = build(o.grouped === false ? [] : pair);
+  /** Group the targets from now on, as after editing factory.json and restarting. */
+  const regroup = () => {
+    app = build(pair);
   };
-  const app = createApp(config, { trace, runner, chat: { service, store }, today: () => "2026-10-17" });
   const post = (url: string, body: object) => app.request(`/api/targets/fixture${url}`, { method: "POST", headers: json, body: JSON.stringify(body) });
   const say = async (text: string) => {
     const r = await post("/intake", { text });
@@ -72,7 +75,7 @@ function makeApp(o: { busy?: string; grouped?: boolean } = {}) {
   const info = async () => (await (await app.request("/api/targets/fixture/intake/info")).json()) as any;
   const args = () => JSON.parse(readFileSync(argsFile, "utf8")).argv as string[];
   const head = (dir: string) => gitOut(dir, "rev-parse", "HEAD");
-  return { app, mine, other, dataDir, post, say, reply, info, args, started, head };
+  return { get app() { return app; }, service, regroup, mine, other, dataDir, post, say, reply, info, args, started, head };
 }
 
 test("a draft sees its grouped targets: listed in info, named in the prompt, readable by the agent", async () => {
@@ -213,4 +216,35 @@ test("create and run starts the loop in whichever target has an issue that can r
   assert.equal(r.status, 200, JSON.stringify(body));
   assert.deepEqual(body.run, { id: "run-1", target: "other" });
   assert.deepEqual(c.started, ["other:.scratch/alpha/issues/07-build.md"], "the blocked issue is not picked");
+});
+
+test("a proposal with a key the factory doesn't know is blocked, not filed in the wrong target", async () => {
+  const c = makeApp();
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, intake({ feature: "ids", newIssues: [issue("one", { repo: "other" })] }));
+  const m = await c.reply(await c.say("Both."));
+  assert.equal(m.proposal.state, "blocked");
+  assert.match(m.proposal.reason, /unknown key "repo".*"also" part/);
+  assert.equal(gitOut(c.mine, "status", "--porcelain"), "");
+});
+
+test("a draft started before its target was grouped hears about the group on its next turn, once", async () => {
+  const c = makeApp({ grouped: false });
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "Which side?");
+  const draft = await c.say("Show ids.");
+  const text = async (t: string) => {
+    const r = await c.post("/intake", { text: t, draft });
+    assert.equal(r.status, 202);
+    for (let i = 0; i < 200 && c.service.isActive("fixture", `intake:${draft}`); i++) await new Promise((res) => setTimeout(res, 25));
+    const a = c.args();
+    return a[a.indexOf("-p") + 1]!;
+  };
+  assert.equal(await text("Still no group."), "Still no group.", "no group, nothing added");
+
+  // The same draft, now with a group: a new app over the same database stands in for a restart.
+  c.regroup();
+  const first = await text("Now grouped.");
+  assert.match(first, /grouped with this repository have changed/);
+  assert.ok(first.includes(`- other (${c.other})`));
+  assert.match(first, /Now grouped\.$/);
+  assert.equal(await text("And again."), "And again.", "told once");
 });

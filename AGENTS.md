@@ -40,6 +40,9 @@ Local config: copy `factory.example.json` to `factory.json` (gitignored).
 - `src/server/` — HTTP API (`app.ts`, testable via `app.request()`), entry
   (`main.ts`), factory config (`config.ts`). Driver modules land under
   `src/` as the PRD's modules get built.
+- `src/onboard/` — the mechanical half of the `onboard` skill (detect a repo, write the
+  contract and boilerplate, register, verify). CLI: `npm run onboard -- <cmd> <path>`.
+  Templates in `src/onboard/templates/`. Generic: no target knowledge.
 - `ui/` — Vite + React UI.
 - `test/` — `*.test.ts`, `node:test` + `node:assert/strict`. Test through
   module interfaces with real-shaped input; no real model calls.

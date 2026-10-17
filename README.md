@@ -13,6 +13,34 @@ cp factory.example.json factory.json   # set your target paths
 npm run dev                            # open http://127.0.0.1:4701
 ```
 
+## Onboarding a new project
+
+One-time, so `/onboard` works in any session:
+
+```
+npm run onboard -- install-skill      # links it into ~/.claude/skills
+```
+
+Then, for each project (a git repo with code, or an empty folder): add
+its folder to your VS Code workspace next to the factory, open Claude Code and
+run
+
+```
+/onboard                              # picks the one workspace folder that isn't onboarded
+/onboard /path/to/project  a short note on what it is, if it is new
+```
+
+The skill needs nothing from other targets: it
+creates the git repo, `factory.config.json`, the `issue-loop` skill, tracker
+docs, `AGENTS.md`/`CLAUDE.md`, PRDs and backlog issues, commits them, adds the
+target to `factory.json` and runs `npm run onboard -- verify`. It asks one
+question at most: what an empty project is for. Restart the factory after
+(it reads `factory.json` at start) and the board is populated.
+
+Which issues come out `ready-for-agent` and which wait for you is the skill's
+status policy. Code does the mechanical half (`src/onboard/`, also usable on
+its own: `npm run onboard -- detect|init|register|verify <path>`).
+
 ## Making a repo a target
 
 Add it to `factory.json`, then put a `factory.config.json` at the repo's root:

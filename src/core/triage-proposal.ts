@@ -42,6 +42,8 @@ export function withoutProposal(text: string): string {
   return text.replace(ANY_BLOCK, "").trim();
 }
 
+const ISSUE_KEYS = ["slug", "title", "status", "body", "blockedBy"];
+
 export const SLUG = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
 /** Validate a proposal's `newIssues` list; problems go into `errors`. Undefined is an empty list. */
@@ -51,6 +53,12 @@ export function parseNewIssues(list: unknown, statuses: string[], errors: string
   for (const [k, n] of (Array.isArray(list) ? list : []).entries()) {
     const where = `newIssues[${k}]`;
     const before = errors.length;
+    // A key the factory doesn't know is a decision it would silently drop (a "repo" that files nowhere else).
+    for (const key of typeof n === "object" && n !== null ? Object.keys(n) : []) {
+      if (!ISSUE_KEYS.includes(key)) {
+        errors.push(`${where} has an unknown key "${key}"; an issue for another target goes in an "also" part, not a key on the issue`);
+      }
+    }
     if (typeof n?.slug !== "string" || !SLUG.test(n.slug)) errors.push(`${where}.slug must be kebab-case`);
     if (typeof n?.title !== "string" || !n.title.trim() || n.title.includes("\n")) errors.push(`${where}.title must be one line`);
     if (typeof n?.status !== "string" || !statuses.includes(n.status)) errors.push(`${where}.status must be one of ${statuses.join(", ")}`);

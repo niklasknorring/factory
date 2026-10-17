@@ -12,6 +12,7 @@
     "build": "vite build",
     "start": "npm run build && tsx src/server/main.ts",
     "typecheck": "tsc --noEmit",
+    "onboard": "tsx src/onboard/cli.ts",
     "test": "node --import tsx --test \"test/**/*.test.ts\"",
     "gate": "npm run typecheck && npm test && npm run build"
   },

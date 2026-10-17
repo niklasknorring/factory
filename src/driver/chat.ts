@@ -181,8 +181,9 @@ export class ChatService {
   ): SendResult {
     return this.#begin(target, agentFor(contract.chatAgent), intakeKey(draft), text, images, {
       first: (t) => intakePrompt(contract, issues, t, peers),
-      hash: null,
-      changedNote: "",
+      // A draft started before its target was grouped (or the group changed) hears about it on its next turn.
+      hash: peers.length ? () => hashText(peersPrompt(peers)) : null,
+      changedNote: `[The targets grouped with this repository have changed since your last reply; this replaces what you were told before.]\n${peersPrompt(peers)}`,
       readDirs: peers.map((p) => p.path),
     });
   }
