@@ -15,6 +15,7 @@ import { withoutProposal } from "../core/triage-proposal.ts";
 import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService, type FilingTarget, type Peer } from "../driver/chat.ts";
 import { slugOf } from "../core/new-issue.ts";
 import { imageType, isImageName, parseImages } from "../core/chat-images.ts";
+import { branchesView, effectiveBranch, switchBranch, type BranchesView } from "../driver/branches.ts";
 import { commitFiles, fetchRemote, pushBranch, pushState, type PushResult, type PushState } from "../driver/push.ts";
 import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
@@ -38,6 +39,8 @@ export type TargetView = {
   activeRun?: { id: string; issue: string };
   /** The contract opts in to pushing from the factory. */
   pushable?: boolean;
+  /** The contract allows work branches, so the UI offers creating and switching them. */
+  workBranches?: boolean;
   /** A push is in progress. */
   pushing?: boolean;
   /** The running drain, or the last one since the server started. */
@@ -123,6 +126,11 @@ function isoToday(): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** "main" or "main, feat/*": where a run or push may happen, for messages. */
+function branchesText(c: { branch: string; workBranches?: string[] }): string {
+  return [c.branch, ...(c.workBranches ?? [])].join(" or ");
+}
+
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
 export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, today = isoToday }: AppDeps = {}) {
   const app = new Hono();
@@ -160,7 +168,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
       const t = pushTarget(name);
       if (!t.ok) return;
       const s = await pushState(t.target.path, t.contract);
-      if (!s.onBranch) return fail(`not pushed after the run: the target is not on ${t.contract.branch}`, s.head);
+      if (!s.onBranch) return fail(`not pushed after the run: the target is not on ${branchesText(t.contract)}`, s.head);
       if (s.dirty.length) return fail(`not pushed after the run: ${s.dirty.length} uncommitted file(s)`, s.head);
       if (!s.ahead.length && !s.behind.length) return;
       await runPush(name, t.target.path, t.contract);
@@ -192,6 +200,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
           ...(s.state === "valid" ? { agent: (s.contract.loops.issue ?? Object.values(s.contract.loops)[0])!.agent } : {}),
           ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}),
           ...(s.state === "valid" && s.contract.push ? { pushable: true } : {}),
+          ...(s.state === "valid" && s.contract.workBranches ? { workBranches: true } : {}),
           ...(pushing.has(t.name) ? { pushing: true } : {}),
           ...(drain ? { drain } : {}),
         };
@@ -625,6 +634,37 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     return c.json({ commit: r.commit, files: r.files, ...started } satisfies CreatedView, 201);
   });
 
+  // Work branches: the contract opts in with `workBranches`. Listing is local and instant; switching
+  // needs a clean tree and an idle target, since the backlog on disk changes with the branch.
+  const branchTarget = (name: string) => {
+    const target = config.targets.find((t) => t.name === name);
+    if (!target) return { ok: false as const, status: 404 as const, errors: [`no target named "${name}"`] };
+    if (!existsSync(target.path)) return { ok: false as const, status: 409 as const, errors: [`folder not found: ${target.path}`] };
+    const s = loadContract(target.path);
+    if (s.state !== "valid") return { ok: false as const, status: 409 as const, errors: ["the contract is missing or invalid"] };
+    if (!s.contract.workBranches) return { ok: false as const, status: 404 as const, errors: [`${name}'s factory.config.json has no "workBranches", so the factory stays on ${s.contract.branch}`] };
+    return { ok: true as const, target, contract: s.contract };
+  };
+
+  app.get("/api/targets/:name/branches", async (c) => {
+    const t = branchTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    return c.json(await branchesView(t.target.path, t.contract) satisfies BranchesView);
+  });
+
+  app.post("/api/targets/:name/branch", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { name?: unknown; create?: unknown } | null;
+    if (typeof body?.name !== "string") return c.json({ errors: ['send {"name": "<branch>", "create": true|false}'] }, 400);
+    const t = branchTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    if (busy(t.target.name)) return c.json({ errors: ["a run or a push is active on this target; switch branches when it is over"] }, 409);
+    const r = await switchBranch(t.target.path, t.contract, body.name.trim(), body.create === true);
+    if (!r.ok) return c.json({ errors: [r.error] }, 409);
+    bus?.publish({ type: "targets-changed" });
+    bus?.publish({ type: "backlog-changed", target: t.target.name });
+    return c.json({ ...(await branchesView(t.target.path, t.contract)), created: r.created } satisfies BranchesView & { created: boolean });
+  });
+
   // Push: the contract opts in with `push`. Never forced; see driver/push.ts.
   const pushTarget = (name: string) => {
     const target = config.targets.find((t) => t.name === name);
@@ -641,7 +681,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   app.get("/api/targets/:name/push", async (c) => {
     const t = pushTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    const fetchError = c.req.query("fetch") && !pushing.has(t.target.name) ? await fetchRemote(t.target.path, t.contract.push, t.contract.branch) : null;
+    const fetchError = c.req.query("fetch") && !pushing.has(t.target.name) ? await fetchRemote(t.target.path, t.contract.push, await effectiveBranch(t.target.path, t.contract)) : null;
     const state = await pushState(t.target.path, t.contract, fetchError);
     return c.json({ ...state, pushing: pushing.has(t.target.name), last: lastPush.get(t.target.name) ?? null } satisfies PushView);
   });
@@ -668,7 +708,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (busy(name)) return c.json({ errors: ["a run or a push is active on this target; push when it is over"] }, 409);
     const s = await pushState(t.target.path, t.contract);
     const reasons = [
-      ...(s.onBranch ? [] : [`the target is not on ${t.contract.branch}`]),
+      ...(s.onBranch ? [] : [`the target is not on ${branchesText(t.contract)}`]),
       ...(s.dirty.length ? [`${s.dirty.length} uncommitted file(s); commit or discard them first`] : []),
       ...(s.head !== body.head ? ["new commits arrived since you looked; review them and push again"] : []),
     ];

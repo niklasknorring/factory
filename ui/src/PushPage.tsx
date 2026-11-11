@@ -55,6 +55,14 @@ export function PushPage({ target, signal, canPush }: { target: string; signal: 
         </p>
       )}
 
+      {v.prUrl && (
+        <p className="push-pr">
+          <a href={v.prUrl} target="_blank" rel="noreferrer">
+            Open a pull request from {v.branch} into {v.base}
+          </a>
+        </p>
+      )}
+
       {v.ahead.length > 0 && <Commits title={v.newBranch ? `Your commits (${v.branch} is new on ${v.remote})` : "Your commits"} list={v.ahead} />}
       {v.behind.length > 0 && <Commits title={`New on ${v.upstream}`} list={v.behind} note="Your commits go on top of these before pushing." />}
       {v.dirty.length > 0 && <Uncommitted target={target} files={v.dirty} canCommit={canPush && !v.pushing} onDone={() => refresh(false)} />}
@@ -84,7 +92,7 @@ export function PushPage({ target, signal, canPush }: { target: string; signal: 
 }
 
 function summary(v: PushView): string {
-  if (!v.onBranch) return `The target isn't on ${v.branch}, so nothing can be pushed from here.`;
+  if (!v.onBranch) return `The target isn't on ${v.branch} or a work branch, so nothing can be pushed from here.`;
   const n = v.ahead.length;
   const commits = `${n} ${n === 1 ? "commit" : "commits"}`;
   if (v.dirty.length) return `${commits} to push, and ${v.dirty.length} uncommitted ${v.dirty.length === 1 ? "file" : "files"} to commit or discard first.`;

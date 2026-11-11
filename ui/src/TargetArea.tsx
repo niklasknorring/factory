@@ -9,6 +9,7 @@ import { RunHistory } from "./RunHistory.tsx";
 import { RunPage } from "./RunPage.tsx";
 import { NewIssuePage } from "./NewIssuePage.tsx";
 import { PushPage } from "./PushPage.tsx";
+import { BranchBar } from "./BranchBar.tsx";
 import type { PushView } from "./api.ts";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -106,6 +107,8 @@ export function TargetArea({
           </nav>
         )}
       </header>
+
+      {ready && target.workBranches && <BranchBar target={target.name} signal={version + runSignal} canSwitch={canRun} />}
 
       {place.run ? (
         <RunPage

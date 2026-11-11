@@ -308,6 +308,29 @@ branch, with uncommitted files, or when HEAD moved since you looked. Then:
 3. Run `push.gate`, if set, on exactly what will be pushed.
 4. `git push <remote> HEAD:<branch>`.
 
+### Work branches (pull requests and previews)
+
+To get a pull request instead of pushing to the integration branch, let the
+contract allow work branches:
+
+```json
+"branch": "main",
+"workBranches": ["feat/*"],
+"push": { "remote": "origin", "gate": "npm run gate" }
+```
+
+`branch` stays the integration branch. With `workBranches` the target's header
+shows a **Branch** switcher: pick an allowed local branch, or **New branch…** to
+create one from `branch` (for example `feat/mylly-suite`). It needs a clean
+tree and an idle target, and the backlog on screen is the one on that branch.
+Runs and pushes then apply to whatever allowed branch is checked out; any other
+branch is refused as before. **Push** sends the branch to the remote branch of
+the same name and lists only the commits since the integration branch. For a
+GitHub remote the Push tab links to the pull request page
+(`compare/<branch>...`), which is also where hosts like Azure Static Web Apps
+build a preview. Patterns are a name prefix plus `*` (`feat/*`, `release/v*`).
+Agents still can't create branches: that stays in `disallowedTools`.
+
 Pushes are never forced. Runs and backlog writes wait while a push runs.
 Git uses your own credentials and never prompts (`GIT_TERMINAL_PROMPT=0`),
 so a missing login fails with git's message. Agents still can't push: that

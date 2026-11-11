@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { agentFor, agentNames, DEFAULT_AGENT } from "../agents/registry.ts";
+import { validBranchPattern } from "./branches.ts";
 
 export const CONTRACT_FILE = "factory.config.json";
 
@@ -55,7 +56,13 @@ export type TargetContract = {
   loops: Record<string, LoopSpec>;
   /** The agent for triage and intake chats. Unset: the `issue` loop's agent (or the first loop's). */
   chatAgent: string;
+  /** The integration branch (usually main): what runs and pushes use unless a work branch is checked out. */
   branch: string;
+  /**
+   * Opt-in: further branches the factory may run on and push, as name patterns ("feat/*"). The UI
+   * can create and switch to them; each is pushed to a remote branch of the same name.
+   */
+  workBranches?: string[];
   backlogCommitPrefix: string;
   /**
    * Opt-in: how this target writes "waits on an issue in another target". An issue filed together
@@ -222,6 +229,12 @@ export function parseContract(text: string): ContractResult {
   }
 
   const branch = str(raw.branch, "branch");
+  let workBranches: string[] | undefined;
+  if (raw.workBranches !== undefined) {
+    const list = strList(raw.workBranches, "workBranches");
+    for (const p of list) if (!validBranchPattern(p)) errors.push(`workBranches entry "${p}" must be a branch-name pattern with a "/" in it, such as feat/*`);
+    if (list.length) workBranches = list;
+  }
   const backlogCommitPrefix = str(raw.backlogCommitPrefix, "backlogCommitPrefix");
 
   let push: TargetContract["push"];
@@ -248,7 +261,7 @@ export function parseContract(text: string): ContractResult {
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
-    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, backlogCommitPrefix, ...(crossLink ? { crossLink } : {}), ...(push ? { push } : {}) },
+    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, ...(workBranches ? { workBranches } : {}), backlogCommitPrefix, ...(crossLink ? { crossLink } : {}), ...(push ? { push } : {}) },
   };
 }
 

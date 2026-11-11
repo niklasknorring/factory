@@ -78,7 +78,11 @@ export function buildContract(f: Facts): Record<string, unknown> {
     },
     crossLink: { blockedStatus: "blocked", blockedByLine: "Blocked by {path}" },
     branch: f.git.branch ?? "main",
+    // The dashboard can start and switch `feat/*` branches; each is pushed to a branch of the same name.
+    workBranches: ["feat/*"],
     backlogCommitPrefix: "chore(backlog):",
+    // Owners push from the dashboard (two clicks, gate first) only where there is a GitHub remote to push to.
+    ...(f.signals.hasGithubRemote ? { push: { remote: "origin", gate: f.gate ?? DEFAULT_GATE } } : {}),
   };
 }
 

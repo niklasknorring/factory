@@ -1,4 +1,6 @@
 import type { TargetContract } from "../core/contract.ts";
+import { isWorkBranch } from "../core/branches.ts";
+import { effectiveBranch } from "./branches.ts";
 import { currentBranch, dirtyFiles, git, headCommit } from "./git.ts";
 import { runCommand } from "./shell.ts";
 
@@ -14,7 +16,12 @@ const commits = (n: number, adj = "") => `${n} ${adj}${n === 1 ? "commit" : "com
 
 export type PushState = {
   remote: string;
+  /** The branch pushed: the checked-out one when the contract allows it, else the integration branch. */
   branch: string;
+  /** The contract's integration branch; a pull request goes from `branch` into it. */
+  base: string;
+  /** A GitHub page to open a pull request from `branch` into `base`, once the remote has the branch. */
+  prUrl: string | null;
   /** "origin/main". */
   upstream: string;
   head: string | null;
@@ -45,13 +52,16 @@ export async function fetchRemote(path: string, push: { remote: string }, branch
 /** Where the branch stands against its remote, as of the last fetch. Local git only. */
 export async function pushState(path: string, contract: TargetContract & { push: { remote: string } }, fetchError: string | null = null): Promise<PushState> {
   const { remote, gate } = contract.push;
-  const branch = contract.branch;
+  const branch = await effectiveBranch(path, contract);
   const upstream = `${remote}/${branch}`;
-  const [br, head, dirty, known] = await Promise.all([
+  const base = contract.branch;
+  const [br, head, dirty, known, baseRef, remoteUrl] = await Promise.all([
     currentBranch(path),
     headCommit(path),
     dirtyFiles(path),
     git(path, ["rev-parse", "--verify", "--quiet", `refs/remotes/${upstream}`]),
+    git(path, ["rev-parse", "--verify", "--quiet", `refs/remotes/${remote}/${base}`]),
+    git(path, ["remote", "get-url", remote]),
   ]);
   const log = async (range: string) => {
     const r = await git(path, ["log", "--format=%h %s", range]);
@@ -60,16 +70,25 @@ export async function pushState(path: string, contract: TargetContract & { push:
   return {
     remote,
     branch,
+    base,
+    prUrl: branch !== base && known.ok && remoteUrl.ok ? pullRequestUrl(remoteUrl.out.trim(), base, branch) : null,
     upstream,
     head: head.ok ? head.out : null,
-    onBranch: br.ok && br.out === branch,
-    ahead: known.ok ? await log(`${upstream}..HEAD`) : await log("HEAD"),
+    onBranch: br.ok && br.out === branch && isWorkBranch(contract, br.out),
+    // A work branch the remote lacks starts at the integration branch, so only its own commits count.
+    ahead: known.ok ? await log(`${upstream}..HEAD`) : branch !== base ? await log(baseRef.ok ? `${remote}/${base}..HEAD` : `${base}..HEAD`) : await log("HEAD"),
     behind: known.ok ? await log(`HEAD..${upstream}`) : [],
     dirty: dirty.files ?? [],
     newBranch: !known.ok,
     gate: gate ?? null,
     fetchError,
   };
+}
+
+/** "https://github.com/o/r/compare/main...feat/x?expand=1" for a GitHub remote URL (ssh or https), else null. */
+export function pullRequestUrl(remoteUrl: string, base: string, branch: string): string | null {
+  const m = /^(?:git@github\.com:|ssh:\/\/git@github\.com\/|https:\/\/(?:[^@/]+@)?github\.com\/)([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/.exec(remoteUrl);
+  return m ? `https://github.com/${m[1]}/${m[2]}/compare/${base}...${branch}?expand=1` : null;
 }
 
 /** Commit exactly `files` (what the owner was shown) with the owner's message. */
@@ -101,7 +120,7 @@ export async function pushBranch(
   o: { gateTimeoutMs: number },
 ): Promise<PushResult> {
   const { remote, gate } = contract.push;
-  const branch = contract.branch;
+  const branch = await effectiveBranch(path, contract);
   const upstream = `${remote}/${branch}`;
   const steps: PushStep[] = [];
   const done = async (ok: boolean): Promise<PushResult> => {

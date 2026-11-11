@@ -1,4 +1,5 @@
 import { planBacklog, readBacklog } from "../core/backlog.ts";
+import { isWorkBranch } from "../core/branches.ts";
 import { loadContract } from "../core/contract.ts";
 import { currentBranch, dirtyFiles, headCommit } from "./git.ts";
 
@@ -39,7 +40,11 @@ export async function preflight(targetPath: string, issuePath: string, branch: s
       reasons.push(`the working tree has ${n} uncommitted ${n === 1 ? "file" : "files"}; commit, stash or ignore ${n === 1 ? "it" : "them"} first`);
     }
     const br = await currentBranch(targetPath);
-    if (br.ok && br.out !== branch) reasons.push(`on branch "${br.out}", the contract says "${branch}"`);
+    const allowed = contract.state === "valid" ? isWorkBranch(contract.contract, br.ok ? br.out : "") : br.ok && br.out === branch;
+    if (br.ok && !allowed) {
+      const more = contract.state === "valid" && contract.contract.workBranches?.length ? ` (or ${contract.contract.workBranches.join(", ")})` : "";
+      reasons.push(`on branch "${br.out}", the contract says "${branch}"${more}`);
+    }
   }
 
   const head = await headCommit(targetPath);

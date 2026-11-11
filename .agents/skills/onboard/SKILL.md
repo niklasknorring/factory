@@ -113,7 +113,8 @@ exists, leave it and append a short `## Factory` section instead. Keep it under
 
 - What this is (two or three lines).
 - Commands that you ran or read from the manifest, and the gate.
-- Rules: work on the contract's branch, no feature branches; no cloud side
+- Rules: work on the contract's branch, or a `feat/*` work branch the dashboard
+  creates (`workBranches`); agents never create branches or push; no cloud side
   effects; logic in small tested modules; anything project-specific that the
   repo already states (conventions, languages, forbidden actions).
 - Layout (a few lines).

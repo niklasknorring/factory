@@ -1901,3 +1901,33 @@ kbd {
   color: var(--ink-soft);
   font-size: var(--step--1);
 }
+
+/* Branch switcher under the target title: one quiet row, errors inline. */
+.branch-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space) calc(var(--space) * 1.5);
+  margin: calc(var(--space) * -1) 0 calc(var(--space) * 2);
+  color: var(--ink-soft);
+}
+
+.branch-bar select,
+.branch-new input {
+  padding: 4px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.branch-new {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+}
+
+.push-pr {
+  margin: var(--space) 0;
+}
