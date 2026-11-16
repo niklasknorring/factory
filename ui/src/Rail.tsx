@@ -1,6 +1,6 @@
 import { AgentLimits } from "./AgentLimits.tsx";
 import { agentLabel, type Load, type TargetView, type Tone } from "./api.ts";
-import { Lamp } from "./Lamp.tsx";
+import { Lamp, StackLight } from "./Lamp.tsx";
 import type { LiveState } from "./live.ts";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -15,9 +15,19 @@ export function Rail({
   selected: string | null;
   go: (p: Place) => void;
 }) {
+  const running = targets.state === "ready" ? targets.data.filter((t) => t.activeRun).length : 0;
+  const lit =
+    live === "paused" ? "running"
+    : targets.state === "error" ? "stop"
+    : targets.state === "ready" && live === "live" ? (running > 0 ? "running" : "ready")
+    : "idle";
+
   return (
     <aside className="rail" aria-label="Targets">
-      <h1 className="wordmark">Factory</h1>
+      <div className="brand">
+        <StackLight lit={lit} />
+        <h1 className="wordmark">Factory</h1>
+      </div>
 
       <p className="server" role="status">
         {live === "paused" ? (
@@ -32,8 +42,8 @@ export function Rail({
           </>
         ) : targets.state === "ready" && live === "live" ? (
           <>
-            <Lamp tone="ready" />
-            Live, on this machine
+            <Lamp tone={running > 0 ? "running" : "ready"} />
+            {running > 0 ? `Live, ${running} ${running === 1 ? "run" : "runs"} active` : "Live, on this machine"}
           </>
         ) : (
           <>

@@ -46,6 +46,7 @@ export function Board({
         ))}
       </ul>
 
+      <div className="board-top">
       <section className="next" aria-labelledby="next-title">
         <h3 id="next-title">Next up</h3>
         {next.length === 0 ? (
@@ -65,10 +66,11 @@ export function Board({
       </section>
 
       <DrainPanel target={target} plan={plan} drain={drain} agent={agent} canStart={canRun} pushable={pushable} go={go} />
+      </div>
 
       <div className="lanes">
         {plan.lanes.map((lane) => (
-          <section className="lane" key={lane.status ?? "none"} aria-label={`${statusLabel(lane.status)}, ${lane.issues.length}`}>
+          <section className="lane" key={lane.status ?? "none"} data-tone={laneTone(lane.issues)} aria-label={`${statusLabel(lane.status)}, ${lane.issues.length}`}>
             <h3 className="lane-heading">
               {statusLabel(lane.status)} <span className="lane-count">{lane.issues.length}</span>
             </h3>
@@ -111,7 +113,7 @@ function Card({
 }) {
   const { pick } = issue;
   return (
-    <li className="card">
+    <li className="card" data-tone={running ? "running" : issue.tone}>
       <div className="card-title">
         <Lamp tone={running ? "running" : issue.tone} />
         <span className="issue-number">{fmtNumber(issue)}</span>

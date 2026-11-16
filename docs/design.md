@@ -5,14 +5,27 @@ are trains, statuses are signal lamps.
 
 ## Tokens (`ui/src/styles.css`)
 
-- Paper `#E9EDF0`, panel `#F8FAFB`, ink `#1C2730`, soft ink `#52616D`,
-  rule `#C9D1D7`. Dark mode redefines the same tokens.
+- Surfaces, light / dark: paper `#E4E9ED` / `#0D1216`, trough (lane
+  background) `#D8DFE5` / `#10171C`, panel `#F3F6F8` / `#151D23`, raised
+  (cards) `#FFFFFF` / `#1B252D`, rail `#DBE2E8` / `#0A0F13`. Ink, soft ink,
+  rule, focus redefine in dark mode under the same names.
 - **Lamps carry status meaning only**, never decoration:
   ready (green) · running (amber) · stop/escalated (red) ·
   human/your turn (indigo) · done (grey) · idle.
+  Lit lamps glow; running lamps breathe. The same colours edge the cards
+  (the ticket's stub) and top the lanes.
 - A lamp is never the only signal: text always sits beside it.
-- Type: Instrument Sans throughout, tabular figures. Wordmark uses the
-  condensed width. No monospace labels, no all-caps labels.
+- Type: Big Shoulders Display (signage condensed) for the wordmark, target
+  title, section headings and big numerals; IBM Plex Sans for everything else,
+  tabular figures. No monospace labels, no all-caps labels.
+- Radii differ by role: controls 5px, cards 6px, panels and lanes 10px.
+
+## The one memorable thing
+
+The tower light beside the wordmark mirrors the factory: green ready, amber
+running or reconnecting, red server unreachable. On load it does a lamp test
+(all lit, then each settles). A running card gets moving hazard tape on top.
+Both honour `prefers-reduced-motion`. Nothing else animates on its own.
 
 ## Layout
 

@@ -16,10 +16,18 @@ export function App() {
   const [chatSignal, setChatSignal] = useState(0);
 
   useEffect(() => {
-    load<TargetView[]>("/api/targets").then((t) =>
+    // Run events arrive in bursts (a drain hands over from one run to the next within
+    // milliseconds), so several fetches overlap. Ignore any response that is no longer the
+    // latest request, or an older snapshot can land last and leave a finished run "Running now".
+    let stale = false;
+    load<TargetView[]>("/api/targets").then((t) => {
+      if (stale) return;
       // Keep showing the old list if a background refresh fails.
-      setTargets((old) => (t.state === "error" && old.state === "ready" ? old : t)),
-    );
+      setTargets((old) => (t.state === "error" && old.state === "ready" ? old : t));
+    });
+    return () => {
+      stale = true;
+    };
   }, [targetsVersion]);
 
   const live = useLive((e) => {
