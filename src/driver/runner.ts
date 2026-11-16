@@ -8,6 +8,7 @@ import type { AgentEvent } from "../agents/events.ts";
 import type { LoopSpec, TargetContract } from "../core/contract.ts";
 import { addUsage, type Usage } from "../core/usage.ts";
 import { appendComment, setStatus } from "../core/issue-writer.ts";
+import type { Reference } from "../core/portfolio.ts";
 import { correctionPrompt, nextStep, type GateResult } from "../core/runflow.ts";
 import type { Target } from "../server/config.ts";
 import { coalesce, type EventBus } from "../server/events.ts";
@@ -54,6 +55,8 @@ export type RunnerDeps = {
   stallCheckMs?: number;
   /** Gets the quota readings agents report mid-run. */
   limits?: LimitsBoard;
+  /** Rebuilds and returns the digest of the owner's other projects, for the agent to read. */
+  reference?: () => Reference;
 };
 
 /**
@@ -213,6 +216,15 @@ export class Runner {
    * One agent session (or a correction of it). For agents that run Stop hooks, everything after the
    * final result until the process exits is the target's Stop hook, which can take long; it gets its own phase.
    */
+  /** The digest of the owner's other projects, rebuilt for this phase. A failure here never stops a run. */
+  #reference(): Reference | undefined {
+    try {
+      return this.deps.reference?.();
+    } catch {
+      return undefined;
+    }
+  }
+
   async #agentPhase(ctx: RunCtx, name: PhaseName, prompt: string, resume: boolean): Promise<AgentOutcome> {
     const { trace, executor } = this.deps;
     this.#stallSeconds.set(ctx.run.id, ctx.loop.stallSeconds);
@@ -228,7 +240,7 @@ export class Runner {
       prompt,
       sessionId: ctx.run.sessionId,
       resume,
-      flags: ctx.agent.loopFlags(ctx.loop),
+      flags: ctx.agent.loopFlags(ctx.loop, this.#reference()),
       session: "run",
     });
     const parse = ctx.agent.parser(ctx.run.sessionId);

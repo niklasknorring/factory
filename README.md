@@ -288,6 +288,26 @@ member:
   (`crossLink`, `backlog`, `status` in its contract), and the agent (each
   target's `chatAgent`). Nothing in the factory names a target.
 
+### Looking at your other projects while designing
+
+An agent in one target can't see the others, so "how does padelclub deploy?"
+had no answer. Two ways to give it one:
+
+- **The digest (every target, automatic).** Before each run and chat turn the
+  factory rebuilds `data/portfolio/`: an `index.md` and one page per target
+  with its gate command, backlog features, top-level files, its own agent
+  instructions (`CLAUDE.md`, else `AGENTS.md`, cut at 8000 characters) and its
+  `.github/workflows/*.yml` (each cut at 5000). Where deploy, hosting and
+  convention precedents live. Claude chats and runs may read it, and are told
+  so (runs through `--append-system-prompt`, chats in the first prompt). It is
+  closed to edits in runs (`Edit(//…)` deny rule), regenerated every time, and
+  holds only what each repo's own files say; the factory names no target.
+  Copilot runs have no flag to be told about it, so only Copilot *chats* see it.
+- **Groups (deep dives, intake only).** For the raw code of a few repos that
+  belong together, put them in a group (see above); an intake chat in one
+  member can read the others. Use it for projects on the same host, say
+  `{ "name": "hetzner", "targets": ["phonebot", "padelclub", "2ndbrain"] }`.
+
 ## Pushing
 
 A target can let the factory push its branch:

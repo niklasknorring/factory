@@ -42,6 +42,7 @@ export const copilotAdapter: AgentAdapter = {
     ...attachments.flatMap((a) => ["--attachment", a]),
   ],
 
+  // Takes no reference: Copilot CLI has no flag to tell the agent about a folder, so only chats (whose prompt says it) see the digest.
   loopFlags(loop: LoopSpec): string[] {
     const f: string[] = [];
     // `=` form: these options are variadic and would swallow the next argument.

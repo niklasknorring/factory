@@ -16,6 +16,7 @@ import type { AgentProcess, Executor } from "./executor.ts";
 import { dirtyFiles, git } from "./git.ts";
 import type { LimitsBoard } from "./limits.ts";
 import { addUsage, type Usage } from "../core/usage.ts";
+import type { Reference } from "../core/portfolio.ts";
 
 /** What a turn in progress has done so far, for the page. Lives in memory only. */
 export type ChatLive = { startedAt: string; activity: string[]; text: string };
@@ -135,6 +136,8 @@ export class ChatService {
       imagesDir?: string;
       /** Gets the quota readings agents report mid-turn. */
       limits?: LimitsBoard;
+      /** Rebuilds and returns the digest of the owner's other projects; it is readable in every turn. */
+      reference?: () => Reference;
     },
   ) {}
 
@@ -188,6 +191,15 @@ export class ChatService {
     });
   }
 
+  /** The digest of the owner's other projects, rebuilt for this turn. A failure here never stops a turn. */
+  #reference(): Reference | undefined {
+    try {
+      return this.deps.reference?.();
+    } catch {
+      return undefined;
+    }
+  }
+
   #begin(
     target: { name: string; path: string },
     agent: AgentAdapter,
@@ -236,7 +248,9 @@ export class ChatService {
     const existing = saved?.agent === agent.name ? saved.sessionId : null;
     const sessionId = existing ?? randomUUID();
     let prompt = text;
-    if (!existing) prompt = prompts.first(text);
+    const reference = this.#reference();
+    // The note rides in the first prompt only; the session remembers it.
+    if (!existing) prompt = reference ? `${reference.note}\n\n${prompts.first(text)}` : prompts.first(text);
     else if (issueHash && store.lastAgentReply(target.name, issue)?.issueHash !== issueHash) {
       prompt = `${prompts.changedNote}\n\n${text}`;
     }
@@ -245,7 +259,9 @@ export class ChatService {
     let result: { text: string; usage: Usage | null; ok: boolean; subtype: string } | null = null;
     let started = false;
     // The images folder is readable in every turn, so the agent can look back at earlier screenshots.
-    const flags = agent.chatFlags({ readDirs: [...(this.deps.imagesDir ? [this.deps.imagesDir] : []), ...(prompts.readDirs ?? [])] });
+    const flags = agent.chatFlags({
+      readDirs: [...(this.deps.imagesDir ? [this.deps.imagesDir] : []), ...(prompts.readDirs ?? []), ...(reference ? [reference.dir] : [])],
+    });
     const proc = executor.start({ agent, cwd: target.path, prompt, sessionId, resume: !!existing, flags, attachments, session: "chat" });
     const parse = agent.parser(sessionId);
     turn.proc = proc;

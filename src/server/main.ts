@@ -14,6 +14,7 @@ import { TraceStore } from "../driver/trace.ts";
 import { LimitsBoard } from "../driver/limits.ts";
 import { ChatService } from "../driver/chat.ts";
 import { ChatStore } from "../driver/chat-store.ts";
+import { refreshPortfolio } from "../driver/portfolio.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 // FACTORY_CONFIG points at another config, e.g. to run a second instance on another port.
@@ -41,12 +42,15 @@ for (const name of agentNames()) {
 const executor = localExecutor(commands);
 const limits = new LimitsBoard({ trace });
 limits.seed();
-const runner = new Runner({ trace, executor, bus, limits });
+// A digest of every target's own agent instructions and CI/CD, rebuilt before each run and chat turn,
+// so an agent designing in one project can look at how the others do the same thing.
+const reference = () => refreshPortfolio(config.targets, resolve(config.dataDir, "portfolio"));
+const runner = new Runner({ trace, executor, bus, limits, reference });
 const drainer = new Drainer({ runner, bus });
 const chatStore = new ChatStore(trace.db);
 const chat = {
   store: chatStore,
-  service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images"), limits }),
+  service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images"), limits, reference }),
 };
 
 const app = createApp(config, { bus, runner, drainer, trace, chat, limits });

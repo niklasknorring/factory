@@ -1,4 +1,5 @@
 import type { LoopSpec } from "../core/contract.ts";
+import type { Reference } from "../core/portfolio.ts";
 import type { LimitsReading } from "../core/limits.ts";
 import type { UsageUnit } from "../core/usage.ts";
 import type { AgentEvent } from "./events.ts";
@@ -30,8 +31,11 @@ export interface AgentAdapter {
   };
   /** Arguments after the executable: prompt, output format, session. */
   args(o: LaunchOptions): string[];
-  /** A loop's options as flags, for every run of it (agent and corrections). */
-  loopFlags(loop: LoopSpec): string[];
+  /**
+   * A loop's options as flags, for every run of it (agent and corrections). With a `reference` the
+   * agent may read that folder and is told what it is; agents that can't be told leave it out.
+   */
+  loopFlags(loop: LoopSpec, reference?: Reference): string[];
   /** Flags that make a chat turn read-only. `readDirs` are extra folders it may read (pasted images). */
   chatFlags(o: { readDirs: string[] }): string[];
   /** What is wrong with a loop for this agent; `at` names the loop in messages. */

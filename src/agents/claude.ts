@@ -1,5 +1,6 @@
 import type { LoopSpec } from "../core/contract.ts";
 import type { LimitWindow, LimitsReading } from "../core/limits.ts";
+import type { Reference } from "../core/portfolio.ts";
 import { clip, num, str, type AgentEvent } from "./events.ts";
 import type { AgentAdapter } from "./types.ts";
 
@@ -29,6 +30,12 @@ export const CHAT_FLAGS = [
   "--strict-mcp-config",
 ];
 
+/**
+ * Permission rule that stops every file-editing tool in `dir`. `//` marks an absolute path in Claude Code's
+ * rule syntax, and only `Edit(path)` rules are matched: it refuses `Write(path)` (checked against claude, Nov 2026).
+ */
+export const denyEdits = (dir: string): string[] => [`Edit(//${dir.replace(/^\/+/, "")}/**)`];
+
 /** Claude Code (`claude -p`), the factory's first agent. */
 export const claudeAdapter: AgentAdapter = {
   name: "claude",
@@ -40,16 +47,19 @@ export const claudeAdapter: AgentAdapter = {
   // Images are named by path in the prompt text; Claude Code reads them from there.
   args: ({ prompt, sessionId, resume }) => ["-p", prompt, "--output-format", "stream-json", "--verbose", resume ? "--resume" : "--session-id", sessionId],
 
-  loopFlags(loop: LoopSpec): string[] {
+  loopFlags(loop: LoopSpec, reference?: Reference): string[] {
     const f: string[] = [];
     if (loop.maxBudgetUsd !== undefined) f.push("--max-budget-usd", String(loop.maxBudgetUsd));
     if (loop.permissionMode) f.push("--permission-mode", loop.permissionMode);
     // One argument per tool: names like "Bash(npm run *)" contain spaces.
     if (loop.allowedTools?.length) f.push("--allowedTools", ...loop.allowedTools);
-    if (loop.disallowedTools?.length) f.push("--disallowedTools", ...loop.disallowedTools);
+    // `--add-dir` makes the folder writable under acceptEdits, so the reference is closed to edits again.
+    const deny = [...(loop.disallowedTools ?? []), ...(reference ? denyEdits(reference.dir) : [])];
+    if (deny.length) f.push("--disallowedTools", ...deny);
     if (loop.settingSources?.length) f.push("--setting-sources", loop.settingSources.join(","));
     if (loop.model) f.push("--model", loop.model);
     if (loop.effort) f.push("--effort", loop.effort);
+    if (reference) f.push("--add-dir", reference.dir, "--append-system-prompt", reference.note);
     return f;
   },
 
