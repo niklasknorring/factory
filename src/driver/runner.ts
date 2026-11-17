@@ -191,6 +191,16 @@ export class Runner {
       const v = await this.#verifyPhase(ctx, corrections, outcome.result?.text ?? "");
       // The timeout (or a stop) can land while the gate command runs.
       if (ctx.active.stopping) return this.#abort(ctx);
+      const failed = v.results.filter((g) => !g.passed);
+      const permissionBlocker =
+        ctx.agent.name === "copilot" &&
+        v.envelope?.issue === req.issue.path &&
+        v.envelope.outcome === "escalated" &&
+        (outcome.result?.permissionDenials ?? []).some((d) => d.tool === "create" || d.tool === "edit" || d.tool === "write") &&
+        failed.some((g) => g.name === "status_is" || g.name === "question_written")
+          ? v.envelope.question?.trim()
+          : undefined;
+      if (permissionBlocker) return this.#escalate(ctx, failed, permissionBlocker);
       const step = nextStep({ verified: v.results.every((g) => g.passed), outcome: v.envelope?.outcome ?? null, corrections });
 
       if (step.do === "record") {
@@ -203,7 +213,7 @@ export class Runner {
         });
         return;
       }
-      if (step.do === "escalate") return this.#escalate(ctx, v.results.filter((g) => !g.passed));
+      if (step.do === "escalate") return this.#escalate(ctx, failed);
 
       corrections++;
       outcome = await this.#agentPhase(ctx, "correct", correctionPrompt(req.issue.path, v.results.filter((g) => !g.passed)), true);
@@ -297,7 +307,7 @@ export class Runner {
   }
 
   /** The factory escalates: park leftovers, mark the issue, say why, commit only that file. */
-  async #escalate(ctx: RunCtx, failed: GateResult[]): Promise<void> {
+  async #escalate(ctx: RunCtx, failed: GateResult[], permissionBlocker?: string): Promise<void> {
     const { trace } = this.deps;
     const { req, run } = ctx;
     const phase = trace.startPhase(run.id, "escalate");
@@ -315,7 +325,10 @@ export class Runner {
         text,
         req.contract,
         [
-          `Escalated by the factory (run ${run.id}): the agent's work did not pass verification after one correction.`,
+          permissionBlocker
+            ? `Escalated by the factory (run ${run.id}): the agent could not write its escalation after a permission denial.`
+            : `Escalated by the factory (run ${run.id}): the agent's work did not pass verification after one correction.`,
+          ...(permissionBlocker ? ["", `Agent's blocker: ${permissionBlocker}`] : []),
           "",
           ...failed.map((g) => `- ${g.name}: ${g.detail.split("\n")[0]}`),
           ...(stash.stashed ? ["", `Uncommitted work is in the stash "${stash.stashed}".`] : []),
@@ -337,7 +350,12 @@ export class Runner {
       status: "escalated",
       usage: ctx.usage,
       turns: ctx.turns,
-      error: [`escalated by the factory: ${failed.map((g) => g.name).join(", ")} failed`, ...problems].join("; "),
+      error: [
+        permissionBlocker
+          ? "escalated by the factory: agent could not write after a permission denial; see the issue's comments"
+          : `escalated by the factory: ${failed.map((g) => g.name).join(", ")} failed`,
+        ...problems,
+      ].join("; "),
       stash: stash.stashed,
       commits: await commitsSince(cwd, ctx.head),
     });

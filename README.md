@@ -99,6 +99,9 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   and local Git changes while denying push, branch changes, and destructive
   Git commands. Choosing a preset replaces both tool lists; existing profiles
   are not changed until saved. Expand **Advanced** to edit individual rules.
+  Copilot's CLI defaults may deny edits and commands in headless runs. If a
+  denied write prevents it from recording an escalation, the factory records
+  its blocker on the issue instead of retrying with unchanged permissions.
 - `status.format` (optional, `{ plain, dated }`) is how the factory writes a
   status line when it escalates or triages; defaults `Status: {status}` and
   `Status: {status} ({date})`. It must read back with `status.pattern`.

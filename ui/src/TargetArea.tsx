@@ -185,7 +185,8 @@ export function TargetArea({
             )}
             {editingAgent === "copilot" && (
               <p className="agent-profile-notice">
-                Copilot has no budget cap or Claude setting sources. Add any allow/deny rules you need; blank lists use Copilot CLI defaults.
+                Copilot has no budget cap or Claude setting sources. Blank lists use Copilot CLI defaults, which may deny writes and
+                commands in a headless run. Choose a tool preset below to grant the permissions your project needs.
               </p>
             )}
             <div className="agent-profile-fields">

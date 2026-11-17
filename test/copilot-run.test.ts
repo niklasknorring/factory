@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { planBacklog, readBacklog } from "../src/core/backlog.ts";
@@ -78,4 +78,36 @@ test("a correction resumes the same Copilot session, and usage adds up over both
   assert.equal(a[a.indexOf("--session-id") + 1], run.sessionId, "the correction continues the run's session");
   assert.match(a[a.indexOf("-p") + 1]!, /gate/);
   assert.ok(run.usage?.unit === "premium-requests" && Math.abs(run.usage.amount - 0.66) < 1e-9);
+});
+
+test("a permission-blocked escalation records the agent's question without an impossible correction", async () => {
+  const path = gitTarget();
+  editContract(path, (c) => { c.loops.issue.agent = "copilot"; });
+  const contract = loadContract(path);
+  assert.equal(contract.state, "valid");
+  if (contract.state !== "valid") throw new Error("invalid fixture contract");
+  const backlog = readBacklog(path, contract.contract);
+  assert.ok(backlog.ok);
+  const issue = planBacklog(backlog.issues, contract.contract).issues.find((i) => i.path === ISSUE)!;
+  const question = "File edits were denied in this non-interactive session. Approve write access before retrying.";
+  const reply = `\`\`\`factory-result\n${JSON.stringify({
+    issue: ISSUE, outcome: "escalated", commit: null, filesChanged: [], checks: [], question,
+  })}\n\`\`\``;
+  const transcript = join(mkdtempSync(join(tmpdir(), "factory-copilot-denied-")), "events.jsonl");
+  writeFileSync(transcript, [
+    { type: "assistant.message", data: { content: "", toolRequests: [{ toolCallId: "c1", name: "edit", arguments: { path: ISSUE } }] } },
+    { type: "tool.execution_complete", data: { toolCallId: "c1", success: false, error: { code: "denied", message: "no interactive user response" } } },
+    { type: "assistant.message", data: { content: reply, toolRequests: [] } },
+    { type: "result", exitCode: 0, usage: { premiumRequests: 1 } },
+  ].map((line) => JSON.stringify(line)).join("\n"));
+  Object.assign(process.env, { FAKE_TRANSCRIPT: transcript, FAKE_DELAY_MS: "0", FAKE_EXIT: "0" });
+  const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-runner-")));
+  const runner = new Runner({ trace, executor: localExecutor({ copilot: [process.execPath, FAKE] }), today: () => "2026-10-07" });
+  const started = await runner.start({ target: { name: "t", path }, contract: contract.contract, issue });
+  assert.ok(started.ok);
+  const run = await started.finished;
+  assert.equal(run.status, "escalated");
+  assert.deepEqual(trace.phases(run.id).map((phase) => phase.name), ["preflight", "agent", "verify", "escalate"]);
+  assert.match(run.error!, /permission/i);
+  assert.ok(readFileSync(join(path, ISSUE), "utf8").includes(question));
 });
