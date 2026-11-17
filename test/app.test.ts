@@ -5,6 +5,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app.ts";
 import { CONTRACT_FILE } from "../src/core/contract.ts";
+import { execFileSync } from "node:child_process";
+
+const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+function commitAll(path: string) {
+  git(path, "init", "-q", "-b", "main");
+  git(path, "config", "user.name", "test");
+  git(path, "config", "user.email", "test@example.invalid");
+  git(path, "add", "-A");
+  git(path, "commit", "-qm", "init");
+}
 
 const dir = (name: string) => mkdtempSync(join(tmpdir(), `factory-${name}-`));
 const valid = dir("valid");
@@ -55,6 +65,7 @@ test("the project agent menu keeps separate settings for each agent and other lo
   });
   source.loops.review = { ...source.loops.issue, agent: "claude" };
   writeFileSync(contractPath, JSON.stringify(source, null, 2));
+  commitAll(path);
   const app = createApp({
     host: "127.0.0.1",
     port: 4700,
@@ -91,6 +102,8 @@ test("the project agent menu keeps separate settings for each agent and other lo
   assert.deepEqual(saved.loops.issue.agentProfiles, responseBody.profiles);
   assert.equal("permissionMode" in saved.loops.issue, false);
   assert.equal(saved.loops.review.agent, "claude");
+  assert.equal(git(path, "status", "--porcelain"), "", "the switch is committed, so the next run's preflight sees a clean tree");
+  assert.match(git(path, "log", "-1", "--format=%s"), /switch issue agent to copilot/);
   const targets = (await (await app.request("/api/targets")).json()) as { agent: string }[];
   assert.equal(targets[0]!.agent, "copilot");
   assert.deepEqual((targets[0] as any).agentProfiles, responseBody.profiles);
@@ -103,6 +116,7 @@ test("the project agent menu refuses invalid profiles without changing the contr
   source.loops.issue.permissionMode = "acceptEdits";
   const original = JSON.stringify(source, null, 2);
   writeFileSync(contractPath, original);
+  commitAll(path);
   const app = createApp({
     host: "127.0.0.1",
     port: 4700,
@@ -124,6 +138,26 @@ test("the project agent menu refuses invalid profiles without changing the contr
   assert.equal(incompatible.status, 409);
   assert.match(((await incompatible.json()) as { errors: string[] }).errors.join("; "), /Claude Code pattern/);
   assert.equal(readFileSync(contractPath, "utf8"), original);
+});
+
+test("the project agent menu refuses to switch over the owner's uncommitted contract edits", async () => {
+  const path = dir("agent-dirty");
+  const contractPath = join(path, CONTRACT_FILE);
+  copyFileSync(join(import.meta.dirname, "fixtures/target", CONTRACT_FILE), contractPath);
+  commitAll(path);
+  const edited = `${readFileSync(contractPath, "utf8").trimEnd()}\n\n`;
+  writeFileSync(contractPath, edited);
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [{ name: "switchable", path }] });
+
+  const res = await app.request("/api/targets/switchable/agent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ agent: "claude", profile: {} }),
+  });
+  assert.equal(res.status, 409);
+  assert.match(((await res.json()) as { errors: string[] }).errors.join(), /uncommitted/);
+  assert.equal(readFileSync(contractPath, "utf8"), edited);
+  assert.equal(git(path, "log", "--oneline").split("\n").length, 1);
 });
 
 const FIXTURE_TARGET = join(import.meta.dirname, "fixtures/target");

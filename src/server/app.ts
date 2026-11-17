@@ -7,7 +7,7 @@ import type { LiveState, Runner } from "../driver/runner.ts";
 import type { Drainer, DrainView } from "../driver/drain.ts";
 import type { Phase, Run, RunSummary, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
-import { allowTool } from "../driver/allow.ts";
+import { allowTool, commitContract, contractIsClean } from "../driver/allow.ts";
 import { editIssue } from "../driver/issue-edit.ts";
 import { lastComment } from "../core/issue-writer.ts";
 import { lineDiff, type DiffLine } from "../core/line-diff.ts";
@@ -240,6 +240,8 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     } catch (e) {
       return c.json({ errors: [`cannot read ${CONTRACT_FILE}: ${(e as Error).message}`] }, 409);
     }
+    const clean = await contractIsClean(target.path);
+    if (!clean.ok) return c.json({ errors: [clean.error] }, 409);
     const current = parseContract(source);
     if (!current.ok) return c.json({ errors: current.errors }, 409);
 
@@ -280,6 +282,13 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
         if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") throw cleanupError;
       }
       return c.json({ errors: [`cannot update ${CONTRACT_FILE}: ${(e as Error).message}`] }, 500);
+    }
+
+    // Commit the contract alone: an uncommitted edit would fail the next run's clean-tree preflight.
+    const committed = await commitContract(target.path, `chore(factory): switch ${loopName} agent to ${body.agent}`);
+    if (!committed.ok) {
+      writeFileSync(contractPath, source);
+      return c.json({ errors: [committed.error] }, 500);
     }
 
     bus?.publish({ type: "targets-changed" });

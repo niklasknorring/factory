@@ -31,3 +31,19 @@ export async function allowTool(targetPath: string, loop: string, pattern: strin
   const head = await git(targetPath, ["rev-parse", "--short", "HEAD"]);
   return { ok: true, changed: true, commit: head.ok ? head.out.trim() : null };
 }
+
+/** The contract has no uncommitted edits, so a change to it can be committed alone. */
+export async function contractIsClean(targetPath: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const dirty = await git(targetPath, ["status", "--porcelain", "--", CONTRACT_FILE]);
+  if (!dirty.ok) return { ok: false, error: dirty.error };
+  if (dirty.out.trim()) return { ok: false, error: `${CONTRACT_FILE} has uncommitted changes; commit or discard them first` };
+  return { ok: true };
+}
+
+/** Commit only the contract, so a dashboard edit never leaves the tree dirty for the next preflight. */
+export async function commitContract(targetPath: string, message: string): Promise<{ ok: true; commit: string | null } | { ok: false; error: string }> {
+  const commit = await git(targetPath, ["commit", "-q", "-m", message, "--", CONTRACT_FILE]);
+  if (!commit.ok) return { ok: false, error: `committing failed: ${commit.error}` };
+  const head = await git(targetPath, ["rev-parse", "--short", "HEAD"]);
+  return { ok: true, commit: head.ok ? head.out.trim() : null };
+}
