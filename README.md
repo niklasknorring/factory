@@ -81,6 +81,24 @@ Add it to `factory.json`, then put a `factory.config.json` at the repo's root:
   loop's command and permission fields are in that agent's terms; see
   [Agents](#agents). `chatAgent` (optional, top level) picks the agent for
   the triage and intake chats; default: the `issue` loop's agent.
+- Change the primary run loop's agent from the project's **Run agent** menu.
+  The profile editor saves the choice to `factory.config.json` for the next run
+  without a restart. Each agent has a separate `agentProfiles` entry; the first
+  edit moves existing loop options into the current agent's profile, preserving
+  them when switching back. Profiles are validated against their own agent
+  before saving. Unsupported controls do not carry between agents: for example,
+  Copilot has no Claude budget cap or setting sources. Chats follow the selected
+  agent unless the contract explicitly sets `chatAgent`.
+- Model and effort use agent-specific dropdowns. Claude's models are aliases
+  such as `sonnet` and `opus`; Copilot shows model IDs documented by its CLI
+  and lets you enter another exact ID from Copilot's `/model` command. Model
+  availability depends on your account and plan. See [Claude model aliases](https://code.claude.com/docs/en/model-config#model-aliases)
+  and [Copilot CLI model selection](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference#choosing-a-model).
+- Tool permissions can be copied from **Code and test (recommended)** or
+  **CLI defaults**. The coding preset allows file edits, common npm checks,
+  and local Git changes while denying push, branch changes, and destructive
+  Git commands. Choosing a preset replaces both tool lists; existing profiles
+  are not changed until saved. Expand **Advanced** to edit individual rules.
 - `status.format` (optional, `{ plain, dated }`) is how the factory writes a
   status line when it escalates or triages; defaults `Status: {status}` and
   `Status: {status} ({date})`. It must read back with `status.pattern`.

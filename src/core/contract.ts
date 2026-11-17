@@ -5,17 +5,9 @@ import { validBranchPattern } from "./branches.ts";
 
 export const CONTRACT_FILE = "factory.config.json";
 
-export type LoopSpec = {
-  /** Which coding agent runs the loop: "claude" (default) or "copilot". Options below are checked by that agent. */
-  agent: string;
-  command: string;
-  gate: string;
-  /** The whole run, agent start to last check, must finish within this. */
-  timeoutSeconds: number;
+export type AgentOptions = {
   /** Claude only: passed to `--max-budget-usd`. */
   maxBudgetUsd?: number;
-  /** Agent silence after which the UI flags the run as possibly stalled. Default 600. */
-  stallSeconds: number;
   /** Claude only: passed to `--permission-mode`. bypassPermissions is refused: the factory never turns checks off. */
   permissionMode?: string;
   /**
@@ -31,6 +23,31 @@ export type LoopSpec = {
   /** Passed to `--effort`; the agent decides which levels exist. Unset: the CLI's default effort. */
   effort?: string;
 };
+
+export type LoopSpec = AgentOptions & {
+  /** Which coding agent runs the loop: "claude" (default) or "copilot". Options below are checked by that agent. */
+  agent: string;
+  command: string;
+  gate: string;
+  /** The whole run, agent start to last check, must finish within this. */
+  timeoutSeconds: number;
+  /** Agent silence after which the UI flags the run as possibly stalled. Default 600. */
+  stallSeconds: number;
+  /** Options per agent; when present, only the selected agent's profile is passed to its adapter. */
+  agentProfiles?: Record<string, AgentOptions>;
+};
+
+export function agentOptionsOf(loop: LoopSpec): AgentOptions {
+  return {
+    ...(loop.maxBudgetUsd !== undefined ? { maxBudgetUsd: loop.maxBudgetUsd } : {}),
+    ...(loop.permissionMode !== undefined ? { permissionMode: loop.permissionMode } : {}),
+    ...(loop.allowedTools !== undefined ? { allowedTools: loop.allowedTools } : {}),
+    ...(loop.disallowedTools !== undefined ? { disallowedTools: loop.disallowedTools } : {}),
+    ...(loop.settingSources !== undefined ? { settingSources: loop.settingSources } : {}),
+    ...(loop.model !== undefined ? { model: loop.model } : {}),
+    ...(loop.effort !== undefined ? { effort: loop.effort } : {}),
+  };
+}
 
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
@@ -102,6 +119,33 @@ export function parseContract(text: string): ContractResult {
     if (Array.isArray(v) && v.every((s) => typeof s === "string" && s !== "")) return v as string[];
     errors.push(`${at} must be an array of non-empty strings`);
     return [];
+  };
+  const parseAgentOptions = (options: Record<string, unknown>, at: string): AgentOptions => {
+    const profile: AgentOptions = {};
+    const budget = options.maxBudgetUsd;
+    if (budget !== undefined && (typeof budget !== "number" || !(budget > 0))) {
+      errors.push(`${at}.maxBudgetUsd must be a positive number`);
+    } else if (typeof budget === "number") profile.maxBudgetUsd = budget;
+    const mode = options.permissionMode;
+    if (mode !== undefined && (typeof mode !== "string" || mode === "")) errors.push(`${at}.permissionMode must be a non-empty string`);
+    else if (typeof mode === "string") profile.permissionMode = mode;
+    const allowed = strList(options.allowedTools, `${at}.allowedTools`, false);
+    const disallowed = strList(options.disallowedTools, `${at}.disallowedTools`, false);
+    const sources = strList(options.settingSources, `${at}.settingSources`, false);
+    for (const [field, list] of [["allowedTools", allowed], ["disallowedTools", disallowed], ["settingSources", sources]] as const) {
+      for (const value of list) if (value.startsWith("-")) errors.push(`${at}.${field}: "${value}" must not start with "-"`);
+    }
+    if (options.allowedTools !== undefined) profile.allowedTools = allowed;
+    if (options.disallowedTools !== undefined) profile.disallowedTools = disallowed;
+    if (options.settingSources !== undefined) profile.settingSources = sources;
+    const model = options.model;
+    if (model !== undefined && (typeof model !== "string" || model.trim() === "" || model.startsWith("-"))) {
+      errors.push(`${at}.model must be a non-empty string that doesn't start with "-"`);
+    } else if (typeof model === "string") profile.model = model;
+    const effort = options.effort;
+    if (effort !== undefined && (typeof effort !== "string" || effort === "")) errors.push(`${at}.effort must be a non-empty string`);
+    else if (typeof effort === "string") profile.effort = effort;
+    return profile;
   };
   const regex = (v: unknown, at: string, minGroups: number): RegExp => {
     const source = str(v, at);
@@ -182,42 +226,55 @@ export function parseContract(text: string): ContractResult {
       if (typeof t !== "number" || !Number.isInteger(t) || t <= 0) {
         errors.push(`${at}.timeoutSeconds must be a positive integer`);
       }
-      const budget = l.maxBudgetUsd;
-      if (budget !== undefined && (typeof budget !== "number" || !(budget > 0))) {
-        errors.push(`${at}.maxBudgetUsd must be a positive number`);
-      }
       const stall = l.stallSeconds ?? 600;
       if (typeof stall !== "number" || !(stall > 0)) errors.push(`${at}.stallSeconds must be a positive number`);
-      const mode = l.permissionMode;
-      if (mode !== undefined && (typeof mode !== "string" || mode === "")) errors.push(`${at}.permissionMode must be a non-empty string`);
-      const allowed = strList(l.allowedTools, `${at}.allowedTools`, false);
-      const disallowed = strList(l.disallowedTools, `${at}.disallowedTools`, false);
-      const sources = strList(l.settingSources, `${at}.settingSources`, false);
-      // Every value becomes a CLI argument; one that starts with "-" would be read as a flag.
-      for (const [field, list] of [["allowedTools", allowed], ["disallowedTools", disallowed], ["settingSources", sources]] as const) {
-        for (const v of list) if (v.startsWith("-")) errors.push(`${at}.${field}: "${v}" must not start with "-"`);
-      }
-      const model = l.model;
-      if (model !== undefined && (typeof model !== "string" || model.trim() === "" || model.startsWith("-"))) {
-        errors.push(`${at}.model must be a non-empty string that doesn't start with "-"`);
-      }
-      const effort = l.effort;
-      if (effort !== undefined && (typeof effort !== "string" || effort === "")) errors.push(`${at}.effort must be a non-empty string`);
-      const loop: LoopSpec = {
-        agent: agent as string,
+      const base = {
         command,
         gate: str(l.gate, `${at}.gate`),
         timeoutSeconds: t as number,
         stallSeconds: stall as number,
-        ...(typeof budget === "number" ? { maxBudgetUsd: budget } : {}),
-        ...(typeof mode === "string" ? { permissionMode: mode } : {}),
-        ...(l.allowedTools !== undefined ? { allowedTools: allowed } : {}),
-        ...(l.disallowedTools !== undefined ? { disallowedTools: disallowed } : {}),
-        ...(l.settingSources !== undefined ? { settingSources: sources } : {}),
-        ...(typeof model === "string" ? { model } : {}),
-        ...(typeof effort === "string" ? { effort } : {}),
       };
-      if (knownAgent) errors.push(...agentFor(loop.agent).checkLoop(loop, at));
+      let agentProfiles: Record<string, AgentOptions> | undefined;
+      let activeOptions: AgentOptions;
+      if (l.agentProfiles !== undefined) {
+        const legacyFields = ["maxBudgetUsd", "permissionMode", "allowedTools", "disallowedTools", "settingSources", "model", "effort"];
+        if (legacyFields.some((field) => Object.hasOwn(l, field))) {
+          errors.push(`${at} cannot combine agentProfiles with legacy agent options`);
+        }
+        if (!isObject(l.agentProfiles)) {
+          errors.push(`${at}.agentProfiles must be an object keyed by agent name`);
+          agentProfiles = {};
+        } else {
+          agentProfiles = {};
+          for (const [profileAgent, value] of Object.entries(l.agentProfiles)) {
+            const profileAt = `${at}.agentProfiles.${profileAgent}`;
+            if (!agentNames().includes(profileAgent)) {
+              errors.push(`${profileAt}: unknown agent; known ones are ${agentNames().join(", ")}`);
+              continue;
+            }
+            if (!isObject(value)) {
+              errors.push(`${profileAt} must be an object`);
+              continue;
+            }
+            const knownFields = new Set(["maxBudgetUsd", "permissionMode", "allowedTools", "disallowedTools", "settingSources", "model", "effort"]);
+            for (const field of Object.keys(value)) if (!knownFields.has(field)) errors.push(`${profileAt}.${field} is not a supported agent option`);
+            const options = parseAgentOptions(value, profileAt);
+            const checkedLoop: LoopSpec = { ...base, agent: profileAgent, ...options };
+            errors.push(...agentFor(profileAgent).checkLoop(checkedLoop, profileAt));
+            agentProfiles[profileAgent] = options;
+          }
+        }
+        activeOptions = agentProfiles[agent as string] ?? {};
+      } else {
+        activeOptions = parseAgentOptions(l, at);
+      }
+      const loop: LoopSpec = {
+        ...base,
+        agent: agent as string,
+        ...activeOptions,
+        ...(agentProfiles ? { agentProfiles } : {}),
+      };
+      if (knownAgent && !agentProfiles) errors.push(...agentFor(loop.agent).checkLoop(loop, at));
       loops[name] = loop;
     }
   }

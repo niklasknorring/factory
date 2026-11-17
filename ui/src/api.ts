@@ -4,13 +4,14 @@ import type { BacklogPlan } from "../../src/core/backlog.ts";
 export type { ChatMessageView, ChatView, CreatedView, InboxItem, IntakeDraft, IntakeInfo, IssueDetail, PushView, RunEvents, RunView, TargetView, BacklogPlan };
 export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
 export type { DrainView } from "../../src/driver/drain.ts";
+export type { AgentOptions } from "../../src/core/contract.ts";
 import type { Run } from "../../src/driver/trace.ts";
 import type { Tone } from "../../src/core/backlog.ts";
 export type { AgentEvent } from "../../src/agents/events.ts";
 export { fmtUsage, resultUsage, type Usage } from "../../src/core/usage.ts";
 export type { AgentLimitsView, WindowSpend } from "../../src/driver/limits.ts";
 export { fmtClock, fmtPct, fmtSpan, litCells, windowView, type LimitWindow } from "../../src/core/limits.ts";
-export { agentLabel, agentUsageUnit } from "../../src/agents/registry.ts";
+export { agentLabel, agentNames, agentProfileOptions, agentUsageUnit } from "../../src/agents/registry.ts";
 export type { PlannedIssue, Lane, Tone } from "../../src/core/backlog.ts";
 import type { PlannedIssue } from "../../src/core/backlog.ts";
 

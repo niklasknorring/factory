@@ -29,8 +29,11 @@ Both honour `prefers-reduced-motion`. Nothing else animates on its own.
 
 ## Layout
 
-Left rail: targets, run control and agent limits. Main: board. Below 40rem
-the rail stacks above the board.
+Left rail: targets, run control and agent limits. Main: board, with the selected
+target's run-agent selector and profile editor beside its title. Model and
+effort are agent-specific dropdowns; tool rules can be copied from an agent's
+recommended preset, with individual rules under an advanced disclosure. Below
+40rem the rail stacks above the board.
 
 ## Agent limits (rail)
 

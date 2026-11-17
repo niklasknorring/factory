@@ -7,6 +7,56 @@ import type { AgentAdapter } from "./types.ts";
 const PERMISSION_MODES = ["acceptEdits", "auto", "default", "dontAsk", "manual", "plan"];
 const SETTING_SOURCES = ["user", "project", "local"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
+const PROFILE_OPTIONS = {
+  models: [
+    { value: "", label: "CLI default" },
+    { value: "default", label: "Account default" },
+    { value: "sonnet", label: "Sonnet — daily coding" },
+    { value: "opus", label: "Opus — complex reasoning" },
+    { value: "haiku", label: "Haiku — fast tasks" },
+    { value: "fable", label: "Fable — hardest tasks" },
+    { value: "best", label: "Best — same as Opus" },
+    { value: "sonnet[1m]", label: "Sonnet — 1M context" },
+    { value: "opus[1m]", label: "Opus — 1M context" },
+    { value: "opusplan", label: "Opus planning, Sonnet execution" },
+  ],
+  efforts: EFFORTS,
+  toolPresets: [
+    {
+      id: "coding",
+      label: "Code and test (recommended)",
+      description: "Allows file edits, common npm checks and local Git changes. Blocks pushing, branch creation and destructive Git commands.",
+      allowedTools: [
+        "Edit",
+        "Write",
+        "Bash(npm test*)",
+        "Bash(npm run gate*)",
+        "Bash(npm run typecheck*)",
+        "Bash(npm run build*)",
+        "Bash(git status*)",
+        "Bash(git diff*)",
+        "Bash(git log*)",
+        "Bash(git show*)",
+        "Bash(git add *)",
+        "Bash(git commit *)",
+      ],
+      disallowedTools: [
+        "Bash(git push *)",
+        "Bash(git checkout -b *)",
+        "Bash(git switch -c *)",
+        "Bash(git reset --hard *)",
+        "Bash(git clean *)",
+      ],
+    },
+    {
+      id: "defaults",
+      label: "CLI defaults",
+      description: "Adds no allow or deny rules; Claude Code uses its normal permission behavior.",
+      allowedTools: [],
+      disallowedTools: [],
+    },
+  ],
+} as const;
 
 /**
  * The triage chat never writes: it may read, run read-only commands and look things up on the web
@@ -42,6 +92,7 @@ export const claudeAdapter: AgentAdapter = {
   label: "Claude Code",
   defaultCommand: ["claude"],
   usageUnit: "usd",
+  profileOptions: PROFILE_OPTIONS,
   capabilities: { stopHook: true },
 
   // Images are named by path in the prompt text; Claude Code reads them from there.

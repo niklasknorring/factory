@@ -1,5 +1,15 @@
-import { useEffect, useState } from "react";
-import { load, type BacklogPlan, type Load, type TargetView } from "./api.ts";
+import { useEffect, useRef, useState } from "react";
+import {
+  agentLabel,
+  agentNames,
+  agentProfileOptions,
+  load,
+  post,
+  type AgentOptions,
+  type BacklogPlan,
+  type Load,
+  type TargetView,
+} from "./api.ts";
 import { Board } from "./Board.tsx";
 import { IssuePage } from "./IssuePage.tsx";
 import { Problem } from "./Problem.tsx";
@@ -33,9 +43,56 @@ export function TargetArea({
   chatSignal: number;
 }) {
   const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
+  const [agent, setAgent] = useState(target?.agent ?? "claude");
+  const [agentProfiles, setAgentProfiles] = useState(target?.agentProfiles ?? {});
+  const [editingAgent, setEditingAgent] = useState<string | null>(null);
+  const [profileDraft, setProfileDraft] = useState<AgentProfileDraft>(() => profileDraftOf(target?.agentProfiles?.[target?.agent ?? "claude"], target?.agent ?? "claude"));
+  const [savingAgent, setSavingAgent] = useState(false);
+  const [agentError, setAgentError] = useState<string[] | null>(null);
+  const selectedTarget = useRef(target?.name ?? null);
+  selectedTarget.current = target?.name ?? null;
   // Commits the remote doesn't have, for the Push tab's count. Local git only; the page itself asks the remote.
   const [toPush, setToPush] = useState<number | null>(null);
   const ready = !!target?.reachable && target.contract?.state === "valid";
+
+  useEffect(() => {
+    setAgent(target?.agent ?? "claude");
+    setAgentProfiles(target?.agentProfiles ?? {});
+    setEditingAgent(null);
+    setSavingAgent(false);
+    setAgentError(null);
+  }, [target?.name, target?.agent]);
+
+  const editAgentProfile = (name: string) => {
+    setEditingAgent(name);
+    setProfileDraft(profileDraftOf(agentProfiles[name], name));
+    setAgentError(null);
+  };
+
+  const saveAgentProfile = async () => {
+    if (!target || !editingAgent) return;
+    const parsed = agentProfileFromDraft(profileDraft);
+    if (!parsed.ok) {
+      setAgentError([parsed.error]);
+      return;
+    }
+    const targetName = target.name;
+    setSavingAgent(true);
+    setAgentError(null);
+    const result = await post<{ agent: string; profiles: Record<string, AgentOptions> }>(
+      `/api/targets/${encodeURIComponent(targetName)}/agent`,
+      { agent: editingAgent, profile: parsed.profile },
+    );
+    if (selectedTarget.current !== targetName) return;
+    if (result.state === "ready") {
+      setAgent(result.data.agent);
+      setAgentProfiles(result.data.profiles);
+      setEditingAgent(null);
+    } else if (result.state === "error") {
+      setAgentError(result.errors);
+    }
+    setSavingAgent(false);
+  };
 
   // A new target shows "Reading…"; a refresh of the same target swaps data in place, without a flash.
   useEffect(() => {
@@ -75,13 +132,217 @@ export function TargetArea({
   // Run buttons show only when nothing is running, draining or pushing on this target.
   const draining = !!target.drain && target.drain.state !== "stopped";
   const canRun = !target.activeRun && !target.pushing && !draining;
+  const profileOptions = editingAgent ? agentProfileOptions(editingAgent) : null;
+  const selectedToolPreset = profileOptions
+    ? profileOptions.toolPresets.find(
+        (preset) =>
+          sameLines(preset.allowedTools, profileDraft.allowedTools) &&
+          sameLines(preset.disallowedTools, profileDraft.disallowedTools),
+      )
+    : undefined;
 
   return (
     <main className="main" aria-labelledby="target-title">
       <header className="main-header">
-        <h2 id="target-title" className="target-title">
-          {target.name}
-        </h2>
+        <div className="target-heading">
+          <h2 id="target-title" className="target-title">
+            {target.name}
+          </h2>
+          {ready && (
+            <div className="agent-setting">
+              <label htmlFor="target-agent">Run agent</label>
+              <select
+                id="target-agent"
+                value={editingAgent ?? agent}
+                disabled={!canRun || savingAgent}
+                onChange={(event) => editAgentProfile(event.target.value)}
+              >
+                {agentNames().map((name) => (
+                  <option key={name} value={name}>
+                    {agentLabel(name)}
+                  </option>
+                ))}
+              </select>
+              <button type="button" className="agent-setting-edit" disabled={!canRun || savingAgent} onClick={() => editAgentProfile(agent)}>
+                Edit profile
+              </button>
+              {savingAgent && <span className="agent-setting-status">Saving…</span>}
+              {!canRun && !savingAgent && <span className="agent-setting-status">Available when idle</span>}
+            </div>
+          )}
+        </div>
+        {ready && editingAgent && (
+          <section className="agent-profile" aria-labelledby="agent-profile-title">
+            <header>
+              <h3 id="agent-profile-title">{agentLabel(editingAgent)} settings</h3>
+              <p>Each agent keeps its own settings. The selected profile is used for the next run.</p>
+            </header>
+            {editingAgent !== agent && !agentProfiles[editingAgent] && (
+              <p className="agent-profile-notice">
+                This is a new profile. {agentLabel(agent)} settings stay saved, but their budget and permission rules do not automatically carry over.
+                Copilot patterns use forms such as <code>shell(npm run:*)</code>.
+              </p>
+            )}
+            {editingAgent === "copilot" && (
+              <p className="agent-profile-notice">
+                Copilot has no budget cap or Claude setting sources. Add any allow/deny rules you need; blank lists use Copilot CLI defaults.
+              </p>
+            )}
+            <div className="agent-profile-fields">
+              <label>
+                Model
+                <select
+                  value={profileDraft.customModel ? "__custom__" : profileDraft.model}
+                  onChange={(event) => {
+                    const customModel = event.target.value === "__custom__";
+                    setProfileDraft({
+                      ...profileDraft,
+                      model: customModel ? "" : event.target.value,
+                      customModel,
+                    });
+                  }}
+                >
+                  {profileOptions?.models.map((model) => (
+                    <option key={model.value || "default"} value={model.value}>
+                      {model.label}
+                    </option>
+                  ))}
+                  <option value="__custom__">Other model ID…</option>
+                </select>
+                {profileDraft.customModel && (
+                  <input
+                    aria-label="Custom model ID"
+                    value={profileDraft.model}
+                    onChange={(event) => setProfileDraft({ ...profileDraft, model: event.target.value })}
+                    placeholder="Exact model ID from your agent CLI"
+                  />
+                )}
+                {editingAgent === "copilot" && (
+                  <span className="agent-profile-help">
+                    Model availability depends on your plan. For other models, use the exact name shown by Copilot CLI’s /model command.
+                  </span>
+                )}
+              </label>
+              <label>
+                Effort
+                <select value={profileDraft.effort} onChange={(event) => setProfileDraft({ ...profileDraft, effort: event.target.value })}>
+                  <option value="">CLI default</option>
+                  {profileOptions?.efforts.map((effort) => (
+                    <option key={effort} value={effort}>
+                      {effort === "none" ? "none — no extra reasoning" : effort}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <div className="agent-profile-tools">
+                <label>
+                  Tool permissions
+                  <select
+                    value={selectedToolPreset?.id ?? "custom"}
+                    onChange={(event) => {
+                      const preset = profileOptions?.toolPresets.find((candidate) => candidate.id === event.target.value);
+                      if (preset) {
+                        setProfileDraft({
+                          ...profileDraft,
+                          allowedTools: preset.allowedTools.join("\n"),
+                          disallowedTools: preset.disallowedTools.join("\n"),
+                        });
+                      }
+                    }}
+                  >
+                    <option value="custom">Custom or current rules</option>
+                    {profileOptions?.toolPresets.map((preset) => (
+                      <option key={preset.id} value={preset.id}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="agent-profile-help">
+                  {selectedToolPreset?.description ?? "Keep the current allow/deny rules, or edit individual rules below."}
+                  {" "}Choosing a preset replaces both tool lists in this profile.
+                </p>
+                <details className="agent-profile-advanced">
+                  <summary>Advanced: edit individual permission rules</summary>
+                  <div className="agent-profile-fields">
+                    <label>
+                      Allowed tools, one per line
+                      <textarea
+                        rows={4}
+                        value={profileDraft.allowedTools}
+                        onChange={(event) => setProfileDraft({ ...profileDraft, allowedTools: event.target.value })}
+                        placeholder={editingAgent === "copilot" ? "shell(npm run:*)" : "Bash(npm run *)"}
+                      />
+                    </label>
+                    <label>
+                      Denied tools, one per line
+                      <textarea
+                        rows={4}
+                        value={profileDraft.disallowedTools}
+                        onChange={(event) => setProfileDraft({ ...profileDraft, disallowedTools: event.target.value })}
+                        placeholder={editingAgent === "copilot" ? "shell(git push)" : "Bash(git push *)"}
+                      />
+                    </label>
+                  </div>
+                </details>
+              </div>
+              {editingAgent === "claude" && (
+                <>
+                  <label>
+                    Budget limit (USD)
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={profileDraft.maxBudgetUsd}
+                      onChange={(event) => setProfileDraft({ ...profileDraft, maxBudgetUsd: event.target.value })}
+                    />
+                  </label>
+                  <label>
+                    Permission mode
+                    <select
+                      value={profileDraft.permissionMode}
+                      onChange={(event) => setProfileDraft({ ...profileDraft, permissionMode: event.target.value })}
+                    >
+                      <option value="">CLI default</option>
+                      {["acceptEdits", "auto", "default", "dontAsk", "manual", "plan"].map((mode) => (
+                        <option key={mode} value={mode}>{mode}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Setting sources, one per line
+                    <textarea
+                      rows={2}
+                      value={profileDraft.settingSources}
+                      onChange={(event) => setProfileDraft({ ...profileDraft, settingSources: event.target.value })}
+                      placeholder="project&#10;local"
+                    />
+                  </label>
+                </>
+              )}
+            </div>
+            {agentError && (
+              <div className="agent-profile-errors" role="alert">
+                <p>{agentError[0]}</p>
+                {agentError.length > 1 && (
+                  <details>
+                    <summary>Show all {agentError.length} validation errors</summary>
+                    <ul>{agentError.map((error) => <li key={error}>{error}</li>)}</ul>
+                  </details>
+                )}
+              </div>
+            )}
+            <div className="agent-profile-actions">
+              <button type="button" onClick={saveAgentProfile} disabled={savingAgent || !canRun}>
+                {savingAgent ? "Saving…" : editingAgent === agent ? "Save profile" : "Save profile and switch"}
+              </button>
+              <button type="button" className="secondary" onClick={() => { setEditingAgent(null); setAgentError(null); }} disabled={savingAgent}>
+                Cancel
+              </button>
+            </div>
+          </section>
+        )}
         {ready && (
           <nav className="tabs" aria-label="Views">
             <a {...linkTo(at("board"), go)} aria-current={place.view === "board" && !place.issue ? "page" : undefined}>
@@ -153,6 +414,57 @@ export function TargetArea({
       )}
     </main>
   );
+}
+
+type AgentProfileDraft = {
+  model: string;
+  customModel: boolean;
+  effort: string;
+  maxBudgetUsd: string;
+  permissionMode: string;
+  settingSources: string;
+  allowedTools: string;
+  disallowedTools: string;
+};
+
+function profileDraftOf(profile: AgentOptions | undefined, agent: string): AgentProfileDraft {
+  const model = profile?.model ?? "";
+  return {
+    model,
+    customModel: !!model && !agentProfileOptions(agent).models.some((option) => option.value === model),
+    effort: profile?.effort ?? "",
+    maxBudgetUsd: profile?.maxBudgetUsd === undefined ? "" : String(profile.maxBudgetUsd),
+    permissionMode: profile?.permissionMode ?? "",
+    settingSources: profile?.settingSources?.join("\n") ?? "",
+    allowedTools: profile?.allowedTools?.join("\n") ?? "",
+    disallowedTools: profile?.disallowedTools?.join("\n") ?? "",
+  };
+}
+
+function sameLines(values: readonly string[], draft: string): boolean {
+  const lines = draft.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return values.length === lines.length && values.every((value, index) => value === lines[index]);
+}
+
+function agentProfileFromDraft(draft: AgentProfileDraft): { ok: true; profile: AgentOptions } | { ok: false; error: string } {
+  let maxBudgetUsd: number | undefined;
+  if (draft.maxBudgetUsd.trim()) {
+    maxBudgetUsd = Number(draft.maxBudgetUsd);
+    if (!Number.isFinite(maxBudgetUsd) || maxBudgetUsd <= 0) return { ok: false, error: "Budget limit must be a positive number." };
+  }
+  const list = (value: string) => value.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  return {
+    ok: true,
+    profile: {
+      ...(maxBudgetUsd !== undefined ? { maxBudgetUsd } : {}),
+      ...(draft.permissionMode ? { permissionMode: draft.permissionMode } : {}),
+      ...(draft.settingSources.trim() ? { settingSources: list(draft.settingSources) } : {}),
+      ...(draft.allowedTools.trim() ? { allowedTools: list(draft.allowedTools) } : {}),
+      ...(draft.disallowedTools.trim() ? { disallowedTools: list(draft.disallowedTools) } : {}),
+      ...(draft.model.trim() ? { model: draft.model.trim() } : {}),
+      ...(draft.effort.trim() ? { effort: draft.effort.trim() } : {}),
+    },
+  };
 }
 
 function NotReady({ target }: { target: TargetView }) {

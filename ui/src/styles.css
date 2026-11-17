@@ -257,6 +257,14 @@ body {
   margin-bottom: calc(var(--space) * 3);
 }
 
+.target-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space) calc(var(--space) * 2);
+}
+
 .target-title {
   margin: 0 0 var(--space);
   font-family: var(--font-display);
@@ -264,6 +272,191 @@ body {
   font-weight: 800;
   line-height: 1;
   letter-spacing: 0.01em;
+}
+
+.agent-setting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+  margin-bottom: var(--space);
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.agent-setting label {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.agent-setting select {
+  padding: 5px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.agent-setting-edit {
+  padding: 4px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.agent-setting-edit:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.agent-setting-status,
+.agent-setting-error {
+  color: var(--ink-soft);
+}
+
+.agent-profile {
+  display: grid;
+  gap: calc(var(--space) * 2);
+  max-width: 64rem;
+  margin: 0 0 calc(var(--space) * 2);
+  padding: calc(var(--space) * 2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+}
+
+.agent-profile h3,
+.agent-profile p {
+  margin: 0;
+}
+
+.agent-profile header p,
+.agent-profile-notice {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.agent-profile-notice {
+  padding: var(--space) calc(var(--space) * 1.5);
+  border-left: 3px solid var(--lamp-running);
+  background: color-mix(in srgb, var(--lamp-running) 8%, transparent);
+}
+
+.agent-profile-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: calc(var(--space) * 2);
+}
+
+.agent-profile-fields label {
+  display: grid;
+  align-content: start;
+  gap: var(--space);
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.agent-profile-fields input,
+.agent-profile-fields textarea,
+.agent-profile-fields select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.agent-profile-fields textarea {
+  resize: vertical;
+}
+
+.agent-profile-tools {
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--space);
+}
+
+.agent-profile-tools > label {
+  display: grid;
+  gap: var(--space);
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.agent-profile-tools select {
+  width: 100%;
+  padding: 6px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.agent-profile-help {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.agent-profile-advanced summary {
+  color: var(--ink-soft);
+  cursor: pointer;
+  font-size: var(--step--1);
+}
+
+.agent-profile-advanced .agent-profile-fields {
+  margin-top: var(--space);
+}
+
+.agent-profile-errors {
+  color: var(--lamp-stop);
+  font-size: var(--step--1);
+}
+
+.agent-profile-errors p {
+  margin: 0 0 var(--space);
+}
+
+.agent-profile-errors ul {
+  max-height: 12rem;
+  overflow: auto;
+  padding-left: calc(var(--space) * 3);
+}
+
+.agent-profile-errors summary {
+  cursor: pointer;
+}
+
+.agent-profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space);
+}
+
+.agent-profile-actions button {
+  padding: 4px calc(var(--space) * 1.5);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--ink);
+  color: var(--panel);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.agent-profile-actions button.secondary {
+  background: none;
+  color: var(--ink);
+}
+
+.agent-profile-actions button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .tabs {
@@ -1423,6 +1616,9 @@ kbd {
   }
   .main-header .target-title {
     font-size: 2.4rem;
+  }
+  .agent-profile-fields {
+    grid-template-columns: 1fr;
   }
 }
 

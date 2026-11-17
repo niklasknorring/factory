@@ -13,6 +13,18 @@ export type LaunchOptions = {
   attachments?: string[];
 };
 
+export type AgentProfileOptions = {
+  models: readonly { value: string; label: string }[];
+  efforts: readonly string[];
+  toolPresets: readonly {
+    id: string;
+    label: string;
+    description: string;
+    allowedTools: readonly string[];
+    disallowedTools: readonly string[];
+  }[];
+};
+
 /**
  * Everything the factory needs to know about one coding agent's CLI. The driver, gates, drain,
  * triage and UI only see these, never a CLI's own flags or output format.
@@ -25,6 +37,8 @@ export interface AgentAdapter {
   /** The executable when factory.json doesn't name one. */
   readonly defaultCommand: string[];
   readonly usageUnit: UsageUnit;
+  /** Choices shown when configuring this agent's per-loop profile. */
+  readonly profileOptions: AgentProfileOptions;
   readonly capabilities: {
     /** Runs Stop hooks after its final result, so the time until exit is its own phase. */
     stopHook: boolean;

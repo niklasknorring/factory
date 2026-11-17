@@ -4,6 +4,49 @@ import { clip, num, str, type AgentEvent } from "./events.ts";
 import type { AgentAdapter } from "./types.ts";
 
 const EFFORTS = ["none", "low", "medium", "high", "xhigh", "max"];
+const PROFILE_OPTIONS = {
+  models: [
+    { value: "", label: "CLI default" },
+    { value: "gpt-6-astra", label: "GPT-6 Astra" },
+    { value: "claude-haiku-4.5", label: "Claude Haiku 4.5" },
+    { value: "gpt-5.3-codex", label: "GPT-5.3 Codex" },
+  ],
+  efforts: EFFORTS,
+  toolPresets: [
+    {
+      id: "coding",
+      label: "Code and test (recommended)",
+      description: "Allows file edits, common npm checks and local Git changes. Blocks pushing, branch changes and destructive Git commands.",
+      allowedTools: [
+        "write",
+        "shell(npm test)",
+        "shell(npm run gate)",
+        "shell(npm run typecheck)",
+        "shell(npm run build)",
+        "shell(git status)",
+        "shell(git diff)",
+        "shell(git log)",
+        "shell(git show)",
+        "shell(git add)",
+        "shell(git commit)",
+      ],
+      disallowedTools: [
+        "shell(git push)",
+        "shell(git checkout)",
+        "shell(git switch)",
+        "shell(git reset)",
+        "shell(git clean)",
+      ],
+    },
+    {
+      id: "defaults",
+      label: "CLI defaults",
+      description: "Adds no allow or deny rules; Copilot CLI uses its normal permission behavior.",
+      allowedTools: [],
+      disallowedTools: [],
+    },
+  ],
+} as const;
 
 /**
  * A permission pattern as `--allow-tool` / `--deny-tool` take it: `shell(git push)`,
@@ -24,6 +67,7 @@ export const copilotAdapter: AgentAdapter = {
   label: "GitHub Copilot CLI",
   defaultCommand: ["copilot"],
   usageUnit: "premium-requests",
+  profileOptions: PROFILE_OPTIONS,
   // Repo hooks did not run in -p mode, and the process exits right after its result.
   capabilities: { stopHook: false },
 

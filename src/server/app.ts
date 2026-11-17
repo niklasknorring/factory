@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
@@ -21,7 +21,8 @@ import { randomUUID } from "node:crypto";
 import type { ChatMessage, ChatStore } from "../driver/chat-store.ts";
 import type { AgentLimitsView, LimitsBoard } from "../driver/limits.ts";
 import { peersOf, type FactoryConfig } from "./config.ts";
-import { knownStatuses, loadContract } from "../core/contract.ts";
+import { agentOptionsOf, knownStatuses, loadContract, parseContract, CONTRACT_FILE, type AgentOptions } from "../core/contract.ts";
+import { agentNames } from "../agents/registry.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
 import type { DrainOptions } from "../core/drain.ts";
 import type { Target } from "./config.ts";
@@ -36,6 +37,8 @@ export type TargetView = {
   contract?: ContractView;
   /** The agent the `issue` loop runs on, when the contract is valid. */
   agent?: string;
+  /** Per-agent settings for the primary run loop. */
+  agentProfiles?: Record<string, AgentOptions>;
   activeRun?: { id: string; issue: string };
   /** The contract opts in to pushing from the factory. */
   pushable?: boolean;
@@ -192,12 +195,19 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
         const contract: ContractView = s.state === "invalid" ? { state: "invalid", errors: s.errors } : { state: s.state };
         const active = trace?.activeRun(t.name);
         const drain = drainer?.view(t.name);
+        const primaryLoop = s.state === "valid" ? (s.contract.loops.issue ?? Object.values(s.contract.loops)[0]!) : null;
         return {
           name: t.name,
           path: t.path,
           reachable,
           contract,
-          ...(s.state === "valid" ? { agent: (s.contract.loops.issue ?? Object.values(s.contract.loops)[0])!.agent } : {}),
+          ...(primaryLoop ? {
+            agent: primaryLoop.agent,
+            agentProfiles: {
+              ...(primaryLoop.agentProfiles ?? {}),
+              [primaryLoop.agent]: primaryLoop.agentProfiles?.[primaryLoop.agent] ?? agentOptionsOf(primaryLoop),
+            },
+          } : {}),
           ...(active ? { activeRun: { id: active.id, issue: active.issue } } : {}),
           ...(s.state === "valid" && s.contract.push ? { pushable: true } : {}),
           ...(s.state === "valid" && s.contract.workBranches ? { workBranches: true } : {}),
@@ -207,6 +217,75 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
       }),
     ),
   );
+
+  app.post("/api/targets/:name/agent", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { agent?: unknown; profile?: unknown } | null;
+    if (typeof body?.agent !== "string" || !agentNames().includes(body.agent)) {
+      return c.json({ errors: [`agent must be one of ${agentNames().join(", ")}`] }, 400);
+    }
+    if (typeof body.profile !== "object" || body.profile === null || Array.isArray(body.profile)) {
+      return c.json({ errors: ["profile must be an object containing the selected agent's settings"] }, 400);
+    }
+
+    const name = c.req.param("name");
+    const target = config.targets.find((t) => t.name === name);
+    if (!target) return c.json({ errors: [`no target named "${name}"`] }, 404);
+    if (!existsSync(target.path)) return c.json({ errors: [`folder not found: ${target.path}`] }, 409);
+    if (busy(target.name)) return c.json({ errors: ["a run, drain or push is active on this target; change its agent when it is idle"] }, 409);
+
+    const contractPath = join(target.path, CONTRACT_FILE);
+    let source: string;
+    try {
+      source = readFileSync(contractPath, "utf8");
+    } catch (e) {
+      return c.json({ errors: [`cannot read ${CONTRACT_FILE}: ${(e as Error).message}`] }, 409);
+    }
+    const current = parseContract(source);
+    if (!current.ok) return c.json({ errors: current.errors }, 409);
+
+    const raw = JSON.parse(source) as { loops: Record<string, Record<string, unknown>> };
+    const loopName = "issue" in raw.loops ? "issue" : Object.keys(raw.loops)[0]!;
+    const rawLoop = raw.loops[loopName]!;
+    const currentLoop = current.contract.loops[loopName]!;
+    let profiles: Record<string, unknown>;
+    if (rawLoop.agentProfiles === undefined) {
+      profiles = { [currentLoop.agent]: agentOptionsOf(currentLoop) };
+      for (const field of ["maxBudgetUsd", "permissionMode", "allowedTools", "disallowedTools", "settingSources", "model", "effort"]) {
+        delete rawLoop[field];
+      }
+    } else {
+      profiles = rawLoop.agentProfiles as Record<string, unknown>;
+    }
+    profiles[body.agent] = body.profile;
+    rawLoop.agentProfiles = profiles;
+    rawLoop.agent = body.agent;
+
+    const updated = `${JSON.stringify(raw, null, 2)}\n`;
+    const checked = parseContract(updated);
+    if (!checked.ok) return c.json({ errors: checked.errors }, 409);
+    const updatedLoop = checked.contract.loops[loopName]!;
+    const updatedProfiles = {
+      ...(updatedLoop.agentProfiles ?? {}),
+      [updatedLoop.agent]: updatedLoop.agentProfiles?.[updatedLoop.agent] ?? agentOptionsOf(updatedLoop),
+    };
+
+    const temporary = `${contractPath}.${randomUUID()}.tmp`;
+    try {
+      writeFileSync(temporary, updated, { flag: "wx", mode: statSync(contractPath).mode & 0o777 });
+      renameSync(temporary, contractPath);
+    } catch (e) {
+      try {
+        unlinkSync(temporary);
+      } catch (cleanupError) {
+        if ((cleanupError as NodeJS.ErrnoException).code !== "ENOENT") throw cleanupError;
+      }
+      return c.json({ errors: [`cannot update ${CONTRACT_FILE}: ${(e as Error).message}`] }, 500);
+    }
+
+    bus?.publish({ type: "targets-changed" });
+    bus?.publish({ type: "backlog-changed", target: target.name });
+    return c.json({ agent: body.agent, profiles: updatedProfiles });
+  });
 
   type Backlog = { ok: true; target: Target; plan: BacklogPlan } | { ok: false; status: 404 | 409; errors: string[] };
 

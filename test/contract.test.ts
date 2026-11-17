@@ -129,6 +129,41 @@ test("a loop names its agent; unknown agents are refused; chats follow the issue
   assert.ok(e.some((m) => /chatAgent must be one of claude, copilot/.test(m)));
 });
 
+test("agent profiles are validated independently and the selected profile becomes the effective loop options", () => {
+  const c = base();
+  c.loops.issue.agent = "copilot";
+  c.loops.issue.agentProfiles = {
+    claude: {
+      maxBudgetUsd: 6,
+      permissionMode: "acceptEdits",
+      allowedTools: ["Bash(npm run *)"],
+      disallowedTools: ["Read(./**/.env)"],
+      settingSources: ["project", "local"],
+    },
+    copilot: {
+      model: "gpt-4.1",
+      allowedTools: ["shell(npm run:*)"],
+      disallowedTools: ["shell(git push:*)"],
+    },
+  };
+  const copilot = parseContract(JSON.stringify(c));
+  assert.ok(copilot.ok, copilot.ok ? "" : copilot.errors.join("; "));
+  assert.equal(copilot.contract.loops.issue!.model, "gpt-4.1");
+  assert.deepEqual(copilot.contract.loops.issue!.allowedTools, ["shell(npm run:*)"]);
+  assert.equal(copilot.contract.loops.issue!.maxBudgetUsd, undefined);
+  assert.deepEqual(copilot.contract.loops.issue!.agentProfiles?.claude?.allowedTools, ["Bash(npm run *)"]);
+
+  c.loops.issue.agent = "claude";
+  const claude = parseContract(JSON.stringify(c));
+  assert.ok(claude.ok, claude.ok ? "" : claude.errors.join("; "));
+  assert.equal(claude.contract.loops.issue!.maxBudgetUsd, 6);
+  assert.deepEqual(claude.contract.loops.issue!.disallowedTools, ["Read(./**/.env)"]);
+
+  c.loops.issue.agentProfiles.copilot.allowedTools = ["Bash(npm run *)"];
+  const errors = errorsOf(c);
+  assert.ok(errors.some((e) => /agentProfiles\.copilot\.allowedTools.*Claude Code pattern/.test(e)));
+});
+
 test("a tool pattern or model that starts with - is refused: it would be read as a flag", () => {
   const c = base();
   Object.assign(c.loops.issue, { allowedTools: ["--dangerously-skip-permissions"], model: "--yolo" });

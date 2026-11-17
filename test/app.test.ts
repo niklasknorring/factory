@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server/app.ts";
@@ -40,6 +40,90 @@ test("targets report reachability and contract state", async () => {
   assert.ok(byName.invalid.contract.errors.length > 1, "every problem listed, not just the first");
   assert.equal(byName.gone.reachable, false);
   assert.equal(byName.gone.contract, undefined);
+});
+
+test("the project agent menu keeps separate settings for each agent and other loops", async () => {
+  const path = dir("agent-switch");
+  const contractPath = join(path, CONTRACT_FILE);
+  const source = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/target", CONTRACT_FILE), "utf8"));
+  Object.assign(source.loops.issue, {
+    maxBudgetUsd: 6,
+    permissionMode: "acceptEdits",
+    settingSources: ["project", "local"],
+    allowedTools: ["Edit", "Bash(npm run *)"],
+    disallowedTools: ["Bash(git push *)", "Read(./**/.env)"],
+  });
+  source.loops.review = { ...source.loops.issue, agent: "claude" };
+  writeFileSync(contractPath, JSON.stringify(source, null, 2));
+  const app = createApp({
+    host: "127.0.0.1",
+    port: 4700,
+    dataDir: "/unused",
+    targets: [{ name: "switchable", path }],
+  });
+
+  const response = await app.request("/api/targets/switchable/agent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      agent: "copilot",
+      profile: { model: "gpt-4.1", allowedTools: ["shell(npm run:*)"], disallowedTools: ["shell(git push:*)"] },
+    }),
+  });
+  assert.equal(response.status, 200);
+  const responseBody = await response.json() as any;
+  assert.deepEqual(responseBody, {
+    agent: "copilot",
+    profiles: {
+      claude: {
+        maxBudgetUsd: 6,
+        permissionMode: "acceptEdits",
+        settingSources: ["project", "local"],
+        allowedTools: ["Edit", "Bash(npm run *)"],
+        disallowedTools: ["Bash(git push *)", "Read(./**/.env)"],
+      },
+      copilot: { model: "gpt-4.1", allowedTools: ["shell(npm run:*)"], disallowedTools: ["shell(git push:*)"] },
+    },
+  });
+
+  const saved = JSON.parse(readFileSync(contractPath, "utf8"));
+  assert.equal(saved.loops.issue.agent, "copilot");
+  assert.deepEqual(saved.loops.issue.agentProfiles, responseBody.profiles);
+  assert.equal("permissionMode" in saved.loops.issue, false);
+  assert.equal(saved.loops.review.agent, "claude");
+  const targets = (await (await app.request("/api/targets")).json()) as { agent: string }[];
+  assert.equal(targets[0]!.agent, "copilot");
+  assert.deepEqual((targets[0] as any).agentProfiles, responseBody.profiles);
+});
+
+test("the project agent menu refuses invalid profiles without changing the contract", async () => {
+  const path = dir("agent-invalid");
+  const contractPath = join(path, CONTRACT_FILE);
+  const source = JSON.parse(readFileSync(join(import.meta.dirname, "fixtures/target", CONTRACT_FILE), "utf8"));
+  source.loops.issue.permissionMode = "acceptEdits";
+  const original = JSON.stringify(source, null, 2);
+  writeFileSync(contractPath, original);
+  const app = createApp({
+    host: "127.0.0.1",
+    port: 4700,
+    dataDir: "/unused",
+    targets: [{ name: "switchable", path }],
+  });
+
+  const invalidAgent = await app.request("/api/targets/switchable/agent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ agent: "unknown" }),
+  });
+  assert.equal(invalidAgent.status, 400);
+  const incompatible = await app.request("/api/targets/switchable/agent", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ agent: "copilot", profile: { allowedTools: ["Bash(npm run *)"] } }),
+  });
+  assert.equal(incompatible.status, 409);
+  assert.match(((await incompatible.json()) as { errors: string[] }).errors.join("; "), /Claude Code pattern/);
+  assert.equal(readFileSync(contractPath, "utf8"), original);
 });
 
 const FIXTURE_TARGET = join(import.meta.dirname, "fixtures/target");
