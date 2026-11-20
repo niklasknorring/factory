@@ -4,6 +4,7 @@ import { TargetArea } from "./TargetArea.tsx";
 import { useLive } from "./live.ts";
 import { usePlace } from "./nav.ts";
 import { Rail } from "./Rail.tsx";
+import { NewProjectPage } from "./NewProjectPage.tsx";
 
 export function App() {
   const [targets, setTargets] = useState<Load<TargetView[]>>({ state: "loading" });
@@ -14,6 +15,7 @@ export function App() {
   const [targetsVersion, setTargetsVersion] = useState(0);
   const [runSignal, setRunSignal] = useState(0);
   const [chatSignal, setChatSignal] = useState(0);
+  const [projectSignal, setProjectSignal] = useState(0);
 
   useEffect(() => {
     // Run events arrive in bursts (a drain hands over from one run to the next within
@@ -38,6 +40,7 @@ export function App() {
     if (e.type === "resync" || intake || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
       setChatSignal((n) => n + 1);
     }
+    if (e.type === "resync" || e.type === "bootstrap-changed") setProjectSignal((n) => n + 1);
     if (e.type === "resync" || e.type === "run-changed" || e.type === "drain-changed") {
       setRunSignal((n) => n + 1);
       setTargetsVersion((v) => v + 1);
@@ -46,17 +49,22 @@ export function App() {
 
   // Default to the first usable target once the list arrives.
   useEffect(() => {
-    if (targets.state !== "ready" || (place.target && targets.data.some((t) => t.name === place.target))) return;
+    // The New project page belongs to no target; leave it alone.
+    if (place.view === "bootstrap" || targets.state !== "ready" || (place.target && targets.data.some((t) => t.name === place.target))) return;
     const first = targets.data.find((t) => t.contract?.state === "valid") ?? targets.data[0];
     if (first) go({ target: first.name, view: "board", issue: null }, "replace");
-  }, [targets, place.target]);
+  }, [targets, place.target, place.view]);
 
   const target = targets.state === "ready" ? (targets.data.find((t) => t.name === place.target) ?? null) : null;
 
   return (
     <div className="shell">
-      <Rail targets={targets} live={live} selected={place.target} go={go} />
-      <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} chatSignal={chatSignal} />
+      <Rail targets={targets} live={live} selected={place.target} view={place.view} go={go} />
+      {place.view === "bootstrap" ? (
+        <NewProjectPage place={place} go={go} signal={projectSignal} />
+      ) : (
+        <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} chatSignal={chatSignal} />
+      )}
     </div>
   );
 }

@@ -7,7 +7,9 @@ export type FactoryEvent =
   /** A drain started, moved to its next issue, was asked to pause, or stopped. */
   | { type: "drain-changed"; target: string }
   /** A triage chat gained a message, streamed text, or finished a turn. */
-  | { type: "chat-changed"; target: string; issue: string };
+  | { type: "chat-changed"; target: string; issue: string }
+  /** A new-project job moved to its next step, streamed activity, or finished. */
+  | { type: "bootstrap-changed"; id: string };
 
 export class EventBus {
   #listeners = new Set<(e: FactoryEvent) => void>();

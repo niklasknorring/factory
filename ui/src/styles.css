@@ -2446,3 +2446,192 @@ kbd {
 .push-pr {
   margin: var(--space) 0;
 }
+
+/* New project: the rail button, the form's starter choices, and a job's route of steps. */
+.new-project-button {
+  width: 100%;
+  margin: 0 0 var(--space);
+  padding: 6px var(--space);
+  border: 1px dashed var(--ink-soft);
+  border-radius: var(--r-ctl);
+  background: none;
+  color: var(--ink);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.new-project-button:hover,
+.new-project-button[aria-current="true"] {
+  border-style: solid;
+  border-color: var(--ink);
+  background: var(--raised);
+}
+
+.new-project > * {
+  max-width: 46rem;
+}
+
+.project-form {
+  max-width: 40rem;
+}
+
+.project-form .where {
+  overflow-wrap: anywhere;
+}
+
+.stack-options {
+  display: grid;
+  gap: 4px;
+  margin: var(--space) 0;
+  padding: 0;
+  border: 0;
+}
+
+.stack-options legend {
+  margin-bottom: 4px;
+  padding: 0;
+  font-weight: 600;
+}
+
+.stack-option {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: var(--space);
+  padding: 6px calc(var(--space) * 1.25);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+  cursor: pointer;
+}
+
+.stack-option:has(input:checked) {
+  border-color: var(--ink);
+  background: var(--raised);
+  box-shadow: var(--lift);
+}
+
+.stack-option:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.stack-option input {
+  grid-row: 1 / span 2;
+  margin: 3px 0 0;
+}
+
+.stack-name {
+  font-weight: 600;
+}
+
+.stack-about {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.job-where {
+  margin: 0 0 var(--space);
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+  overflow-wrap: anywhere;
+}
+
+.job-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space);
+  margin: 0 0 calc(var(--space) * 2);
+}
+
+.job-usage {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+/* The route: one station per step. The track between stations lights as each is passed. */
+.route {
+  margin: 0 0 calc(var(--space) * 2);
+  padding: 0;
+  list-style: none;
+}
+
+.route li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1rem minmax(0, 1fr);
+  column-gap: calc(var(--space) * 1.25);
+  align-items: baseline;
+  padding-bottom: calc(var(--space) * 2);
+}
+
+.route li .lamp {
+  position: relative;
+  z-index: 1;
+  top: 1px;
+}
+
+.route li:not(:last-child)::after {
+  content: "";
+  position: absolute;
+  left: calc(0.3125rem - 1px);
+  top: 1rem;
+  bottom: 0.15rem;
+  width: 2px;
+  background: var(--rule);
+}
+
+.route li[data-state="done"]:not(:last-child)::after,
+.route li[data-state="skipped"]:not(:last-child)::after {
+  background: var(--lamp-ready);
+}
+
+.route-label {
+  font-weight: 600;
+}
+
+.route-state {
+  grid-column: 2;
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.route li[data-state="failed"] .route-state {
+  color: var(--lamp-stop);
+}
+
+.job-error {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.job-checks {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.job-checks li {
+  display: flex;
+  gap: var(--space);
+  align-items: baseline;
+}
+
+.open-board {
+  display: inline-block;
+  padding: 4px calc(var(--space) * 2);
+  border: 1px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--ink);
+  color: var(--panel);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.jobs {
+  margin-top: calc(var(--space) * 4);
+}

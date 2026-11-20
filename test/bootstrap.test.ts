@@ -1,0 +1,256 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { bootstrapLoop, bootstrapPrompt, BootstrapService, planBootstrap, skillText, type BootstrapView } from "../src/driver/bootstrap.ts";
+import { localExecutor } from "../src/driver/executor.ts";
+import { createApp } from "../src/server/app.ts";
+import { EventBus, type FactoryEvent } from "../src/server/events.ts";
+import { FIX } from "./helpers.ts";
+
+const ROOT = resolve(import.meta.dirname, "..");
+const tmp = () => realpathSync(mkdtempSync(join(tmpdir(), "factory-boot-")));
+const git = (dir: string, ...args: string[]) => execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim();
+const json = { "content-type": "application/json" };
+
+const base = (parent: string, over: object = {}) => ({ name: "demo", brief: "A thing that does X.", stack: "node-ts", parent, ...over });
+const errorsOf = (r: ReturnType<typeof planBootstrap>): string[] => (r.ok ? [] : r.errors);
+const opts = (parent: string, existingNames: string[] = []) => ({ defaultParent: parent, existingNames });
+
+test("plan: a good request resolves to a folder under the parent", () => {
+  const parent = tmp();
+  const p = planBootstrap(base(parent), opts(parent));
+  assert.ok(p.ok);
+  assert.equal(p.path, join(parent, "demo"));
+  assert.equal(p.agent, "claude");
+});
+
+test("plan: the default location and the auto stack apply when the form leaves them out", () => {
+  const parent = tmp();
+  const p = planBootstrap({ name: "x", brief: "y" }, opts(parent));
+  assert.ok(p.ok);
+  assert.equal(p.path, join(parent, "x"));
+  assert.equal(p.stack, "auto");
+});
+
+test("plan: every problem is reported at once, in words that say how to fix it", () => {
+  const p = planBootstrap({ name: "bad name!", brief: " ", stack: "cobol", agent: "nope", parent: "relative/dir" }, opts(tmp()));
+  assert.ok(!p.ok);
+  assert.equal(p.errors.length, 5);
+  assert.match(p.errors.join("\n"), /letters, digits/);
+  assert.match(p.errors.join("\n"), /sentence or two/);
+  assert.match(p.errors.join("\n"), /absolute/);
+});
+
+test("plan: names already taken (any case), missing parents, non-empty folders and repos around are refused", () => {
+  const parent = tmp();
+  assert.match(errorsOf(planBootstrap(base(parent, { name: "Demo" }), opts(parent, ["demo"])))[0] ?? "", /already has a target/);
+  assert.match(errorsOf(planBootstrap(base(join(parent, "missing")), opts(parent)))[0] ?? "", /not a folder that exists/);
+
+  mkdirSync(join(parent, "demo"));
+  writeFileSync(join(parent, "demo", "a.txt"), "x");
+  assert.match(errorsOf(planBootstrap(base(parent), opts(parent)))[0] ?? "", /already has files/);
+
+  const repo = tmp();
+  git(repo, "init", "-q", "-b", "main");
+  assert.match(errorsOf(planBootstrap(base(repo), opts(repo)))[0] ?? "", /inside the git repo/);
+});
+
+test("plan: an empty existing folder is fine", () => {
+  const parent = tmp();
+  mkdirSync(join(parent, "demo"));
+  assert.ok(planBootstrap(base(parent), opts(parent)).ok);
+});
+
+test("prompt: carries the brief, the factory root and both skills, and says what code already did", () => {
+  const done = bootstrapPrompt({ root: ROOT, path: "/p/demo", brief: "Track padel scores.", stack: "web", scaffolded: true });
+  assert.match(done, /Track padel scores\./);
+  assert.ok(done.includes(`(FACTORY): ${ROOT}`));
+  assert.match(done, /starter code already exist/);
+  assert.match(done, /# Skill: bootstrap[\s\S]*# Skill: onboard/);
+  assert.doesNotMatch(done, /^name: bootstrap/m, "frontmatter is stripped");
+  const auto = bootstrapPrompt({ root: ROOT, path: "/p/demo", brief: "x", stack: "auto", scaffolded: false });
+  assert.match(auto, /Nothing is scaffolded yet/);
+  assert.ok(skillText(ROOT, "onboard").length > 1000);
+});
+
+test("loop: claude may run the onboard CLI and commit but not push; copilot gets its own syntax", () => {
+  const dir = tmp();
+  const c = bootstrapLoop("claude", dir, ROOT);
+  assert.ok(c.allowedTools!.includes(`Bash(npm --prefix ${ROOT} run -s onboard*)`));
+  assert.ok(c.allowedTools!.includes("Bash(git commit*)"));
+  assert.ok(c.disallowedTools!.includes("Bash(git push*)"));
+  assert.equal(c.permissionMode, "acceptEdits");
+  const k = bootstrapLoop("copilot", dir, ROOT);
+  assert.equal(k.permissionMode, undefined);
+  assert.ok(k.allowedTools!.some((t) => t.startsWith("shell(")));
+});
+
+/** A service whose agent is test/fixtures/fake-bootstrap.ts and whose starter check is a stub. */
+function makeService(o: { check?: () => Promise<{ ok: true } | { ok: false; step: string; output: string }>; timeoutMs?: number } = {}) {
+  const parent = tmp();
+  const bus = new EventBus();
+  const events: FactoryEvent[] = [];
+  bus.subscribe((e) => events.push(e));
+  const registered: { name: string; path: string }[] = [];
+  const names: string[] = [];
+  const argsFile = join(parent, "args.json");
+  process.env.FAKE_ARGS_FILE = argsFile;
+  const service = new BootstrapService({
+    executor: localExecutor([process.execPath, "--import", import.meta.resolve("tsx"), join(FIX, "fake-bootstrap.ts")]),
+    bus,
+    root: ROOT,
+    defaultParent: parent,
+    targetNames: () => names,
+    register(name, path) {
+      registered.push({ name, path });
+      names.push(name);
+      return { ok: true };
+    },
+    check: (o.check ?? (async () => ({ ok: true }))) as never,
+    ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
+  });
+  return { service, parent, events, registered, argsFile };
+}
+
+async function finished(service: BootstrapService, id: string): Promise<BootstrapView> {
+  for (let i = 0; i < 400; i++) {
+    const v = service.get(id)!;
+    if (v.status !== "running") return v;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  throw new Error("job did not finish");
+}
+
+const start = (s: BootstrapService, over: object = {}) => {
+  const r = s.start({ name: "demo", brief: "A thing.", stack: "node-ts", ...over });
+  assert.ok(r.ok, r.ok ? "" : r.errors.join("; "));
+  return r.job;
+};
+
+test("job: scaffolds, registers, runs the agent in the new folder, verifies, and finishes done", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const { service, parent, events, registered, argsFile } = makeService();
+  const job = start(service);
+  const done = await finished(service, job.id);
+
+  assert.equal(done.status, "done", done.error ?? "");
+  assert.deepEqual(done.steps.map((s) => s.state), ["done", "done", "done", "done"]);
+  assert.deepEqual(registered, [{ name: "demo", path: join(parent, "demo") }]);
+  assert.ok(existsSync(join(parent, "demo/package.json")), "starter written by code");
+  assert.ok(existsSync(join(parent, "demo/factory.config.json")), "contract written by the agent");
+  assert.equal(git(join(parent, "demo"), "status", "--porcelain"), "");
+  assert.equal(done.checks!.every((c) => c.ok), true);
+  assert.match(done.steps[3]!.detail!, /1 of 1 issues can run/);
+  assert.match(done.text, /Bootstrapped/);
+  assert.deepEqual(done.usage, { amount: 0.42, unit: "usd" });
+  assert.ok(done.activity.some((a) => a.startsWith("Bash")));
+  assert.ok(events.some((e) => e.type === "bootstrap-changed" && e.id === job.id));
+  assert.ok(events.some((e) => e.type === "targets-changed"));
+
+  const seen = JSON.parse(readFileSync(argsFile, "utf8"));
+  assert.equal(seen.cwd, join(parent, "demo"), "the agent runs in the new project");
+  assert.match(seen.argv.join(" "), /--permission-mode acceptEdits/);
+  assert.match(seen.argv.join(" "), /A thing\./);
+});
+
+test("job: a failing starter check stops before any agent runs and keeps the folder", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const { service, parent } = makeService({ check: async () => ({ ok: false, step: "npm run gate", output: "tsc exploded" }) });
+  const done = await finished(service, start(service).id);
+  assert.equal(done.status, "failed");
+  assert.deepEqual(done.steps.map((s) => s.state), ["done", "failed", "pending", "pending"]);
+  assert.match(done.error!, /tsc exploded/);
+  assert.match(done.error!, new RegExp(`kept at ${parent}`));
+  assert.ok(!existsSync(join(parent, "demo/factory.config.json")), "the agent never ran");
+});
+
+test("job: stack 'auto' makes an empty repo and leaves the stack to the agent; the check is skipped", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const { service, parent } = makeService();
+  const job = start(service, { stack: "auto" });
+  assert.equal(job.steps[1]!.state, "skipped");
+  const done = await finished(service, job.id);
+  assert.equal(done.status, "done", done.error ?? "");
+  assert.ok(!existsSync(join(parent, "demo/package.json")), "no starter was written by code");
+});
+
+test("job: the agent's word is a claim; a dirty tree it leaves behind fails verification", async () => {
+  process.env.FAKE_BOOT = "dirty";
+  const { service } = makeService();
+  const done = await finished(service, start(service).id);
+  assert.equal(done.status, "failed");
+  assert.equal(done.steps[3]!.state, "failed");
+  assert.match(done.error!, /git state/);
+  assert.ok(done.checks!.some((c) => !c.ok && c.name === "git state"));
+});
+
+test("job: an agent that ends without a result fails the agent step and says how to finish by hand", async () => {
+  process.env.FAKE_BOOT = "silent";
+  const { service } = makeService();
+  const done = await finished(service, start(service).id);
+  assert.equal(done.status, "failed");
+  assert.equal(done.steps[2]!.state, "failed");
+  assert.match(done.error!, /ended without a reply/);
+  assert.match(done.error!, /\/onboard/);
+});
+
+test("job: stopping the agent ends the job as stopped, not failed", async () => {
+  process.env.FAKE_BOOT = "hang";
+  const { service } = makeService();
+  const job = start(service);
+  for (let i = 0; i < 200 && !service.stop(job.id); i++) await new Promise((r) => setTimeout(r, 25));
+  const done = await finished(service, job.id);
+  assert.equal(done.status, "stopped");
+  assert.equal(service.stop(job.id), false, "nothing left to stop");
+});
+
+test("job: the same name can't be started twice while the first is still running", async () => {
+  process.env.FAKE_BOOT = "hang";
+  const { service } = makeService();
+  const first = start(service);
+  const again = service.start({ name: "demo", brief: "x", stack: "node-ts" });
+  assert.ok(!again.ok && /already has a target|already being set up/.test(again.errors[0]!));
+  for (let i = 0; i < 200 && !service.stop(first.id); i++) await new Promise((r) => setTimeout(r, 25));
+  await finished(service, first.id);
+});
+
+test("api: the form's choices, validation errors, a started job and its progress", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const { service, parent } = makeService();
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: parent, targets: [] }, { bootstrap: service });
+  const post = (url: string, body: unknown) => app.request(url, { method: "POST", headers: json, body: JSON.stringify(body) });
+
+  const page = await (await app.request("/api/bootstrap")).json();
+  assert.equal(page.info.parent, parent);
+  assert.deepEqual(page.info.stacks.map((s: { id: string }) => s.id), ["auto", "node-ts", "web", "none"]);
+  assert.deepEqual(page.info.agents.map((a: { name: string }) => a.name), ["claude", "copilot"]);
+
+  const bad = await post("/api/bootstrap", { name: "", brief: "" });
+  assert.equal(bad.status, 400);
+  assert.ok((await bad.json()).errors.length >= 2);
+  assert.equal((await post("/api/bootstrap", "nope")).status, 400);
+
+  const ok = await post("/api/bootstrap", { name: "viaapi", brief: "Do it.", stack: "node-ts" });
+  assert.equal(ok.status, 202);
+  const job = await ok.json();
+  assert.equal(job.status, "running");
+  const done = await finished(service, job.id);
+  assert.equal(done.status, "done", done.error ?? "");
+  assert.equal(((await (await app.request(`/api/bootstrap/${job.id}`)).json()) as BootstrapView).status, "done");
+  assert.equal((await app.request("/api/bootstrap/nope")).status, 404);
+  assert.equal((await post(`/api/bootstrap/${job.id}/stop`, {})).status, 409);
+  assert.equal((await (await app.request("/api/bootstrap")).json()).jobs[0].id, job.id);
+});
+
+test("api: refuses cross-site writes like every other route, and answers 404 when the server has no bootstrap", async () => {
+  const dataDir = tmp();
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir, targets: [] });
+  assert.equal((await app.request("/api/bootstrap")).status, 404);
+  const cross = await app.request("/api/bootstrap", { method: "POST", headers: { ...json, origin: "https://evil.example" }, body: "{}" });
+  assert.equal(cross.status, 403);
+  const form = await app.request("/api/bootstrap", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
+  assert.equal(form.status, 415);
+});

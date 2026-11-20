@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 
 /** Where the UI is. Lives in the URL so reloads, links and the back button all work. */
-export type View = "board" | "queue" | "inbox" | "runs" | "new" | "push";
-export type Place = { target: string | null; view: View; issue: string | null; run?: string | null; draft?: string | null };
+export type View = "board" | "queue" | "inbox" | "runs" | "new" | "push" | "bootstrap";
+export type Place = { target: string | null; view: View; issue: string | null; run?: string | null; draft?: string | null; /** The new-project job being watched. */ job?: string | null };
 
 function read(): Place {
   const q = new URLSearchParams(location.search);
   const v = q.get("view");
-  const view = v === "queue" || v === "inbox" || v === "runs" || v === "new" || v === "push" ? v : "board";
-  return { target: q.get("target"), view, issue: q.get("issue"), run: q.get("run"), draft: q.get("draft") };
+  const view = v === "queue" || v === "inbox" || v === "runs" || v === "new" || v === "push" || v === "bootstrap" ? v : "board";
+  return { target: q.get("target"), view, issue: q.get("issue"), run: q.get("run"), draft: q.get("draft"), job: q.get("job") };
 }
 
 export function href(p: Place): string {
@@ -18,6 +18,7 @@ export function href(p: Place): string {
   if (p.issue) q.set("issue", p.issue);
   if (p.run) q.set("run", p.run);
   if (p.draft) q.set("draft", p.draft);
+  if (p.job) q.set("job", p.job);
   const s = q.toString();
   return s ? `?${s}` : location.pathname;
 }

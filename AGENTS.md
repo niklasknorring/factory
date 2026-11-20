@@ -42,7 +42,13 @@ Local config: copy `factory.example.json` to `factory.json` (gitignored).
   `src/` as the PRD's modules get built.
 - `src/onboard/` — the mechanical half of the `onboard` skill (detect a repo, write the
   contract and boilerplate, register, verify). CLI: `npm run onboard -- <cmd> <path>`.
-  Templates in `src/onboard/templates/`. Generic: no target knowledge.
+  Templates in `src/onboard/templates/`. Generic: no target knowledge. `scaffold.ts` +
+  `templates/stacks/<id>/` are the starter code for brand-new projects (`_gitignore` is
+  written as `.gitignore`); every stack must ship a `gate` script that is green on arrival.
+- `src/driver/bootstrap.ts` — the New project job (UI: `ui/src/NewProjectPage.tsx`): code
+  scaffolds and proves the starter, an agent runs the `bootstrap` + `onboard` skills, code
+  verifies. A skill that the agent must read is inlined into its prompt, since the new
+  folder can't see the factory's `.agents/skills`.
 - `ui/` — Vite + React UI.
 - `test/` — `*.test.ts`, `node:test` + `node:assert/strict`. Test through
   module interfaces with real-shaped input; no real model calls.

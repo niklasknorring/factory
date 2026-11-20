@@ -8,11 +8,13 @@ export function Rail({
   targets,
   live,
   selected,
+  view,
   go,
 }: {
   targets: Load<TargetView[]>;
   live: LiveState;
   selected: string | null;
+  view: Place["view"];
   go: (p: Place) => void;
 }) {
   const running = targets.state === "ready" ? targets.data.filter((t) => t.activeRun).length : 0;
@@ -54,9 +56,17 @@ export function Rail({
       </p>
 
       <h2 className="rail-heading">Targets</h2>
+      <button
+        type="button"
+        className="new-project-button"
+        aria-current={view === "bootstrap" ? "true" : undefined}
+        onClick={() => go({ target: null, view: "bootstrap", issue: null })}
+      >
+        New project
+      </button>
       {targets.state === "error" && <p className="hint">{targets.errors[0]}</p>}
       {targets.state === "ready" && targets.data.length === 0 && (
-        <p className="hint">Add a target repo to factory.json and restart the server.</p>
+        <p className="hint">No targets yet. Start a new project, or add a repo to factory.json and restart the server.</p>
       )}
       {targets.state === "ready" && (
         <ul className="targets">
@@ -67,7 +77,7 @@ export function Rail({
                 <button
                   type="button"
                   className="target"
-                  aria-current={t.name === selected ? "true" : undefined}
+                  aria-current={t.name === selected && view !== "bootstrap" ? "true" : undefined}
                   onClick={() => go({ target: t.name, view: "board", issue: null })}
                 >
                   <Lamp tone={tone} />

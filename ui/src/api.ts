@@ -1,6 +1,9 @@
 import type { ChatMessageView, ChatView, CreatedView, InboxItem, IntakeDraft, IntakeInfo, IssueDetail, PushView, RunEvents, RunView, TargetView } from "../../src/server/app.ts";
 import type { BacklogPlan } from "../../src/core/backlog.ts";
+import type { BootstrapPage } from "../../src/server/app.ts";
+import type { BootstrapStep, BootstrapView } from "../../src/driver/bootstrap.ts";
 
+export type { BootstrapPage, BootstrapStep, BootstrapView };
 export type { ChatMessageView, ChatView, CreatedView, InboxItem, IntakeDraft, IntakeInfo, IssueDetail, PushView, RunEvents, RunView, TargetView, BacklogPlan };
 export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
 export type { DrainView } from "../../src/driver/drain.ts";

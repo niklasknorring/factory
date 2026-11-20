@@ -18,7 +18,7 @@ npm run dev                            # open http://127.0.0.1:4701
 One-time, so `/onboard` works in any session:
 
 ```
-npm run onboard -- install-skill      # links it into ~/.claude/skills
+npm run onboard -- install-skill      # links /onboard and /bootstrap into ~/.claude/skills
 ```
 
 Then, for each project (a git repo with code, or an empty folder): add
@@ -40,6 +40,33 @@ question at most: what an empty project is for. Restart the factory after
 Which issues come out `ready-for-agent` and which wait for you is the skill's
 status policy. Code does the mechanical half (`src/onboard/`, also usable on
 its own: `npm run onboard -- detect|init|register|verify <path>`).
+
+## Starting a project from nothing
+
+From the dashboard: **New project** in the left rail. Give it a name and say
+what it is for, pick a starter (or let the agent choose) and press Create.
+The factory then
+
+1. creates the folder (next to the factory unless you set `projectsDir` in
+   `factory.json`, or change the location in the form) and runs `git init`,
+2. writes the starter code (`node-ts` or `web`; `src/onboard/templates/stacks/`),
+   runs `npm install` and the starter's own `npm run gate`, and stops if it is red,
+3. adds the target to `factory.json` and the live list, so it shows at once,
+4. runs an agent on the `bootstrap` + `onboard` skills to write the contract,
+   `AGENTS.md`, PRD and backlog, and commit them,
+5. verifies the result with the factory's own checks before calling it done.
+
+The same thing from any Claude Code session, after `npm run onboard -- install-skill`:
+
+```
+/bootstrap my-app  A small service that ...
+```
+
+The pieces also work alone: `npm run onboard -- stacks` and
+`npm run onboard -- scaffold <path> --stack node-ts|web|none [--name n] [--description d] [--no-install]`.
+Nothing is pushed or deployed; creating the GitHub repo is yours. Jobs live in
+server memory: restart the factory mid-job and the project stays registered, but
+finish it with `/onboard <path>`.
 
 ## Making a repo a target
 

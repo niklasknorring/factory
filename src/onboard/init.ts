@@ -87,7 +87,7 @@ export function buildContract(f: Facts): Record<string, unknown> {
 }
 
 /** `Bash(npm run *)` → `shell(npm run:*)`, `Read(./x)` → `read(./x)`: Copilot's pattern syntax. */
-function toCopilot(p: string): string {
+export function toCopilot(p: string): string {
   const m = /^(\w+)\((.*)\)$/.exec(p);
   if (!m) return p;
   if (m[1] === "Bash") return `shell(${m[2]!.replace(/\s*\*$/, "").replace(/\*$/, "")}:*)`;

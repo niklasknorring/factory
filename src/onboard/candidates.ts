@@ -38,17 +38,20 @@ export function candidates(dirs: string[], factoryRoot: string, registeredPaths:
 
 export type InstallResult = { ok: true; link: string; changed: boolean } | { ok: false; error: string };
 
-/** Link the onboard skill into the user's skills, so `/onboard` works from whichever folder a session starts in. */
-export function installSkill(home: string, factoryRoot: string): InstallResult {
-  const source = join(factoryRoot, ".agents/skills/onboard");
-  const link = join(home, ".claude/skills/onboard");
+/** Skills a session can run from any folder once linked into the user's skills. */
+export const GLOBAL_SKILLS = ["onboard", "bootstrap"];
+
+/** Link a factory skill (default `onboard`) into the user's skills, so `/onboard` works from whichever folder a session starts in. */
+export function installSkill(home: string, factoryRoot: string, skill = "onboard"): InstallResult {
+  const source = join(factoryRoot, ".agents/skills", skill);
+  const link = join(home, ".claude/skills", skill);
   if (lstatOrNull(link)) {
     try {
       if (realpathSync(link) === realpathSync(source)) return { ok: true, link, changed: false };
     } catch {
       /* dangling link: report below */
     }
-    return { ok: false, error: `${link} already exists and is not the factory's onboard skill (${safeLink(link)}); remove it and retry` };
+    return { ok: false, error: `${link} already exists and is not the factory's ${skill} skill (${safeLink(link)}); remove it and retry` };
   }
   mkdirSync(dirname(link), { recursive: true });
   symlinkSync(source, link);

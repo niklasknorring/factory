@@ -4,6 +4,7 @@ import { Hono } from "hono";
 import { streamSSE } from "hono/streaming";
 import type { EventBus } from "./events.ts";
 import type { LiveState, Runner } from "../driver/runner.ts";
+import type { BootstrapInfo, BootstrapService, BootstrapView } from "../driver/bootstrap.ts";
 import type { Drainer, DrainView } from "../driver/drain.ts";
 import type { Phase, Run, RunSummary, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
@@ -69,8 +70,13 @@ export type AppDeps = {
   trace?: TraceStore;
   chat?: { service: ChatService; store: ChatStore };
   limits?: LimitsBoard;
+  /** Starts new projects from nothing. Without it the bootstrap routes answer 404. */
+  bootstrap?: BootstrapService;
   today?: () => string;
 };
+
+/** The New project page: what the form offers, and the jobs so far, newest first. */
+export type BootstrapPage = { info: BootstrapInfo; jobs: BootstrapView[] };
 
 /** A reply's proposal as the page shows it: what Apply would change now, or why it can't. */
 export type ProposalView =
@@ -135,7 +141,7 @@ function branchesText(c: { branch: string; workBranches?: string[] }): string {
 }
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, today = isoToday }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, bootstrap, today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
@@ -183,6 +189,29 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
   // Each agent's provider quota (session, week, month) and what the factory's runs used of it.
+  // New projects: the form's choices plus every job, one job's progress, and stopping its agent.
+  app.get("/api/bootstrap", (c) => (bootstrap ? c.json({ info: bootstrap.info(), jobs: bootstrap.jobs() } satisfies BootstrapPage) : c.json({ errors: ["this server cannot start new projects"] }, 404)));
+
+  app.post("/api/bootstrap", async (c) => {
+    if (!bootstrap) return c.json({ errors: ["this server cannot start new projects"] }, 404);
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return c.json({ errors: ['send {"name": "<project>", "brief": "<what it is>", "stack": "auto", "parent": "<absolute folder>", "agent": "claude"}'] }, 400);
+    }
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const r = bootstrap.start({ name: text(body.name) ?? "", brief: text(body.brief) ?? "", stack: text(body.stack), parent: text(body.parent), agent: text(body.agent) });
+    return r.ok ? c.json(r.job, 202) : c.json({ errors: r.errors }, 400);
+  });
+
+  app.get("/api/bootstrap/:id", (c) => {
+    const job = bootstrap?.get(c.req.param("id"));
+    return job ? c.json(job satisfies BootstrapView) : c.json({ errors: ["no such project job"] }, 404);
+  });
+
+  app.post("/api/bootstrap/:id/stop", (c) =>
+    bootstrap?.stop(c.req.param("id")) ? c.json({ stopping: true }, 202) : c.json({ errors: ["the agent is not running"] }, 409),
+  );
+
   app.get("/api/agents/limits", async (c) => c.json<AgentLimitsView[]>(limits ? await limits.view() : []));
 
   // Read on every request: the contract lives in another repo and may change at any time.

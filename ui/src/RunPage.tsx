@@ -75,7 +75,7 @@ export function RunPage({
       Back to{" "}
       {back.issue
         ? "the issue"
-        : { inbox: "the inbox", queue: "your queue", runs: "the run history", board: "the board", new: "the new issue", push: "the push page" }[back.view]}
+        : { inbox: "the inbox", queue: "your queue", runs: "the run history", board: "the board", new: "the new issue", push: "the push page", bootstrap: "the new project" }[back.view]}
     </a>
   );
   if (error) return <>{backLink}<Problem title="This run can't be shown" errors={error} /></>;

@@ -1,0 +1,276 @@
+import { useEffect, useState } from "react";
+import Markdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+import { agentLabel, fmtUsage, load, post, type BootstrapPage, type BootstrapStep, type BootstrapView, type Load } from "./api.ts";
+import { Lamp } from "./Lamp.tsx";
+import { linkTo, type Place } from "./nav.ts";
+import { Problem } from "./Problem.tsx";
+
+/**
+ * Start a project from nothing: a name and a description, and the factory makes the folder, the git
+ * repo and working starter code, then an agent writes the instructions, PRD and backlog. Progress is
+ * a route of steps, each with its own lamp, so what is happening and what failed is never a guess.
+ */
+export function NewProjectPage({ place, go, signal }: { place: Place; go: (p: Place, mode?: "push" | "replace") => void; signal: number }) {
+  const [page, setPage] = useState<Load<BootstrapPage>>({ state: "loading" });
+
+  useEffect(() => {
+    let live = true;
+    load<BootstrapPage>("/api/bootstrap").then((p) => live && setPage((old) => (p.state === "error" && old.state === "ready" ? old : p)));
+    return () => {
+      live = false;
+    };
+  }, [signal]);
+
+  const at = (job: string | null): Place => ({ target: null, view: "bootstrap", issue: null, job });
+  const jobs = page.state === "ready" ? page.data.jobs : [];
+  const open = jobs.find((j) => j.id === place.job) ?? null;
+
+  return (
+    <main className="main new-project" aria-labelledby="project-title">
+      <header className="main-header">
+        <h2 id="project-title" className="target-title">
+          New project
+        </h2>
+        <p className="new-intro">
+          Describe what you want to build. The factory creates the folder and a git repository, writes starter code that already passes its
+          checks, and an agent turns your description into instructions, a PRD and a backlog it can start on.
+        </p>
+      </header>
+
+      {page.state === "error" && <Problem title="New projects can't be started here" errors={page.errors} />}
+
+      {open ? (
+        <>
+          <a className="quiet-link" {...linkTo(at(null), go)}>
+            Start another project
+          </a>
+          <JobView job={open} go={go} />
+        </>
+      ) : (
+        page.state === "ready" && <ProjectForm info={page.data.info} onStarted={(id) => go(at(id))} />
+      )}
+
+      {jobs.length > 0 && (
+        <section aria-labelledby="jobs-title" className="jobs">
+          <h3 id="jobs-title" className="section-title">
+            Started from here
+          </h3>
+          <ul className="drafts">
+            {jobs.map((j) => (
+              <li key={j.id} aria-current={j.id === place.job ? "true" : undefined}>
+                <a {...linkTo(at(j.id), go)} className="draft-link">
+                  {j.name}
+                </a>
+                <span className="chat-when">
+                  <Lamp tone={lampFor(j.status === "running" ? "running" : j.status === "done" ? "done" : "failed")} /> {STATUS_WORDS[j.status]}
+                </span>
+                <span />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </main>
+  );
+}
+
+const STATUS_WORDS: Record<BootstrapView["status"], string> = { running: "Running", done: "Ready", failed: "Failed", stopped: "Stopped" };
+
+function lampFor(state: BootstrapStep["state"]) {
+  switch (state) {
+    case "running":
+      return "running" as const;
+    case "done":
+      return "ready" as const;
+    case "failed":
+      return "stop" as const;
+    case "skipped":
+      return "done" as const;
+    default:
+      return "idle" as const;
+  }
+}
+
+const STEP_WORDS: Record<BootstrapStep["state"], string> = { pending: "Waiting", running: "Working", done: "Done", failed: "Failed", skipped: "Not needed" };
+
+function ProjectForm({ info, onStarted }: { info: BootstrapPage["info"]; onStarted: (id: string) => void }) {
+  const [name, setName] = useState("");
+  const [brief, setBrief] = useState("");
+  const [stack, setStack] = useState(info.stacks[0]?.id ?? "auto");
+  const [agent, setAgent] = useState(info.agents.find((a) => !a.unavailable)?.name ?? "claude");
+  const [parent, setParent] = useState(info.parent);
+  const [state, setState] = useState<{ busy?: boolean; errors?: string[] }>({});
+
+  const chosen = info.agents.find((a) => a.name === agent);
+  const where = `${parent.replace(/\/+$/, "")}/${name.trim() || "<name>"}`;
+  const ready = name.trim() && brief.trim() && !chosen?.unavailable && !state.busy;
+
+  const submit = async () => {
+    setState({ busy: true });
+    const r = await post<BootstrapView>("/api/bootstrap", { name: name.trim(), brief: brief.trim(), stack, agent, parent: parent.trim() });
+    if (r.state === "ready") onStarted(r.data.id);
+    else setState({ errors: r.state === "error" ? r.errors : ["Starting failed."] });
+  };
+
+  return (
+    <form
+      className="answer-form write-form project-form"
+      aria-label="New project"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) void submit();
+      }}
+    >
+      <span className="write-row">
+        <label htmlFor="project-name">Name</label>
+        <input id="project-name" value={name} placeholder="e.g. padel-scores" spellCheck={false} autoCapitalize="off" autoComplete="off" onChange={(e) => setName(e.target.value)} />
+      </span>
+
+      <label htmlFor="project-brief">What is it for?</label>
+      <textarea
+        id="project-brief"
+        value={brief}
+        rows={6}
+        placeholder="Who uses it, and what should it do first? A few sentences are enough; the agent records what it assumes."
+        onChange={(e) => setBrief(e.target.value)}
+      />
+
+      <fieldset className="stack-options">
+        <legend>Starter code</legend>
+        {info.stacks.map((s) => (
+          <label key={s.id} className="stack-option">
+            <input type="radio" name="stack" value={s.id} checked={stack === s.id} onChange={() => setStack(s.id)} />
+            <span className="stack-name">{s.label}</span>
+            <span className="stack-about">{s.description}</span>
+          </label>
+        ))}
+      </fieldset>
+
+      <span className="write-row">
+        <label htmlFor="project-agent">Agent</label>
+        <select id="project-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+          {info.agents.map((a) => (
+            <option key={a.name} value={a.name} disabled={!!a.unavailable}>
+              {agentLabel(a.name)}
+              {a.unavailable ? " (not installed)" : ""}
+            </option>
+          ))}
+        </select>
+      </span>
+      {chosen?.unavailable && <p className="run-error">{chosen.unavailable}</p>}
+
+      <span className="write-row">
+        <label htmlFor="project-parent">Location</label>
+        <input id="project-parent" value={parent} spellCheck={false} autoCapitalize="off" autoComplete="off" onChange={(e) => setParent(e.target.value)} />
+      </span>
+      <p className="hint where">Creates {where}</p>
+
+      <span className="answer-actions">
+        <button type="submit" disabled={!ready}>
+          {state.busy ? "Starting…" : "Create project"}
+        </button>
+        <span className="hint">Installs dependencies from the package registry. Nothing is pushed or deployed.</span>
+      </span>
+      {state.errors && (
+        <Problem title="The project can't be started yet" errors={state.errors} />
+      )}
+    </form>
+  );
+}
+
+function JobView({ job, go }: { job: BootstrapView; go: (p: Place) => void }) {
+  const [stopping, setStopping] = useState(false);
+  const agentStep = job.steps.find((s) => s.id === "agent");
+  const last = job.activity.at(-1);
+
+  return (
+    <article className="job" aria-labelledby="job-title" aria-live="polite">
+      <header className="job-head">
+        <h3 id="job-title" className="issue-title">
+          {job.name}
+        </h3>
+        <p className="job-where">{job.path}</p>
+        <p className="job-status">
+          <Lamp tone={lampFor(job.status === "running" ? "running" : job.status === "done" ? "done" : "failed")} />
+          {job.status === "running" && (last && agentStep?.state === "running" ? `Agent is working: ${last}` : "Working")}
+          {job.status === "done" && "Ready. The project is on the board."}
+          {job.status === "failed" && "Stopped by a problem"}
+          {job.status === "stopped" && "Stopped"}
+          {job.usage && <span className="job-usage"> Used {fmtUsage(job.usage)}.</span>}
+        </p>
+      </header>
+
+      <ol className="route">
+        {job.steps.map((s) => (
+          <li key={s.id} data-state={s.state}>
+            <Lamp tone={lampFor(s.state)} />
+            <span className="route-label">{s.label}</span>
+            <span className="route-state">
+              {STEP_WORDS[s.state]}
+              {s.detail ? `. ${s.detail}` : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+
+      {job.status === "running" && agentStep?.state === "running" && (
+        <button
+          type="button"
+          className="quiet-button"
+          disabled={stopping}
+          onClick={async () => {
+            setStopping(true);
+            await post(`/api/bootstrap/${job.id}/stop`, {});
+          }}
+        >
+          {stopping ? "Stopping…" : "Stop the agent"}
+        </button>
+      )}
+
+      {job.error && (
+        <section className="problem" role="alert">
+          <h3>What went wrong</h3>
+          <p className="job-error">{job.error}</p>
+        </section>
+      )}
+
+      {job.status === "done" && (
+        <p>
+          <a className="open-board" {...linkTo({ target: job.name, view: "board", issue: null }, go)}>
+            Open the board
+          </a>
+        </p>
+      )}
+
+      {job.text && (
+        <section aria-labelledby="report-title">
+          <h4 id="report-title" className="section-title">
+            {job.status === "running" ? "The agent so far" : "The agent's report"}
+          </h4>
+          <div className="prose job-report">
+            <Markdown remarkPlugins={[remarkGfm]}>{job.text}</Markdown>
+          </div>
+        </section>
+      )}
+
+      {job.checks && (
+        <section aria-labelledby="checks-title">
+          <h4 id="checks-title" className="section-title">
+            The factory's own checks
+          </h4>
+          <ul className="job-checks">
+            {job.checks.map((c) => (
+              <li key={c.name}>
+                <Lamp tone={c.ok ? "ready" : "stop"} />
+                <span>
+                  {c.name}: {c.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </article>
+  );
+}

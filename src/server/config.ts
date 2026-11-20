@@ -18,6 +18,8 @@ export type FactoryConfig = {
   targets: Target[];
   /** Optional; none means no target can file into another. */
   groups?: TargetGroup[];
+  /** Absolute; where "New project" puts a folder unless told otherwise. Unset: the folder holding the factory. */
+  projectsDir?: string;
   /** Per agent, the executable plus leading args; agents not named here use their default (`claude`, `copilot`). */
   agents?: Partial<Record<string, string[]>>;
 };
@@ -60,6 +62,11 @@ export function parseConfig(text: string, baseDir: string): ConfigResult {
   const dataDir = r.dataDir ?? "data";
   if (typeof dataDir !== "string" || dataDir === "") {
     errors.push("dataDir must be a non-empty string");
+  }
+
+  const projectsDir = r.projectsDir;
+  if (projectsDir !== undefined && (typeof projectsDir !== "string" || !isAbsolute(projectsDir))) {
+    errors.push(`projectsDir must be an absolute path, got ${JSON.stringify(projectsDir)}`);
   }
 
   const targets: Target[] = [];
@@ -142,6 +149,7 @@ export function parseConfig(text: string, baseDir: string): ConfigResult {
       targets,
       groups,
       agents,
+      ...(typeof projectsDir === "string" ? { projectsDir } : {}),
     },
   };
 }

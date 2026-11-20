@@ -1,5 +1,5 @@
-import { mkdirSync } from "node:fs";
-import { resolve } from "node:path";
+import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { createApp } from "./app.ts";
@@ -15,6 +15,8 @@ import { LimitsBoard } from "../driver/limits.ts";
 import { ChatService } from "../driver/chat.ts";
 import { ChatStore } from "../driver/chat-store.ts";
 import { refreshPortfolio } from "../driver/portfolio.ts";
+import { BootstrapService } from "../driver/bootstrap.ts";
+import { registerTarget } from "../onboard/register.ts";
 
 const root = resolve(import.meta.dirname, "../..");
 // FACTORY_CONFIG points at another config, e.g. to run a second instance on another port.
@@ -53,7 +55,29 @@ const chat = {
   service: new ChatService({ store: chatStore, executor, bus, imagesDir: resolve(config.dataDir, "chat-images"), limits, reference }),
 };
 
-const app = createApp(config, { bus, runner, drainer, trace, chat, limits });
+// A project made from the UI joins the running server: factory.json for the next start, the live list and a watcher now.
+const bootstrap = new BootstrapService({
+  executor,
+  bus,
+  limits,
+  root,
+  defaultParent: config.projectsDir ?? dirname(root),
+  targetNames: () => config.targets.map((t) => t.name),
+  register(name, path) {
+    const r = registerTarget(existsSync(configFile) ? readFileSync(configFile, "utf8") : null, path, name);
+    if (!r.ok) return r;
+    if (r.changed) writeFileSync(configFile, r.text);
+    const target = { name: r.name, path };
+    if (!config.targets.some((t) => t.path === path)) {
+      config.targets.push(target);
+      watchTarget(target, bus);
+    }
+    bus.publish({ type: "targets-changed" });
+    return { ok: true };
+  },
+});
+
+const app = createApp(config, { bus, runner, drainer, trace, chat, limits, bootstrap });
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.
 app.use("/*", serveStatic({ root: "ui/dist" }));
 
