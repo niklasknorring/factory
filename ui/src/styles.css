@@ -799,6 +799,74 @@ a {
   color: var(--ink-soft);
 }
 
+/* Done lane: order switch, fresh results, folded history. */
+.seg {
+  display: flex;
+  gap: 2px;
+  margin: 0 0 calc(var(--space) * 1.5);
+  padding: 2px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+}
+
+.seg button {
+  flex: 1;
+  min-height: 1.75rem;
+  padding: 0 var(--space);
+  border: 0;
+  border-radius: calc(var(--r-ctl) - 2px);
+  background: transparent;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--step--1);
+  cursor: pointer;
+}
+
+.seg button[aria-pressed="true"] {
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--lift);
+}
+
+/* Fresh results leave the receded look: full surface, full ink, a bold tag. No lamp colour. */
+.lane[data-tone="done"] .card[data-fresh] {
+  background: var(--raised);
+  border-color: var(--ink-soft);
+  box-shadow: var(--lift);
+}
+
+.lane[data-tone="done"] .card[data-fresh] .card-title {
+  color: var(--ink);
+}
+
+.tag-fresh {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.fold > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.fold > summary::before {
+  content: "▸ ";
+}
+
+.fold[open] > summary::before {
+  content: "▾ ";
+}
+
+.fold[open] > summary {
+  margin-bottom: 5px;
+}
+
 .tag-next {
   color: var(--lamp-ready);
   font-weight: 600;

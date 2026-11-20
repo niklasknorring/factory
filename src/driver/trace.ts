@@ -197,6 +197,14 @@ export class TraceStore {
     return (this.db.prepare(sql).all(...args) as Record<string, any>[]).map((r) => ({ ...toRun(r), corrections: Number(r.corrections) }));
   }
 
+  /** When each issue's last done run ended, by issue path. Feeds "finished at" on the board. */
+  lastDoneByIssue(target: string): Record<string, string> {
+    const rows = this.db
+      .prepare(`SELECT issue, MAX(ended_at) AS at FROM runs WHERE target = ? AND status = 'done' AND ended_at IS NOT NULL GROUP BY issue`)
+      .all(target) as { issue: string; at: string }[];
+    return Object.fromEntries(rows.map((r) => [r.issue, r.at]));
+  }
+
   /** The newest run of an issue, optionally only with a given status. */
   lastRunForIssue(target: string, issue: string, status?: RunStatus): Run | null {
     const row = (

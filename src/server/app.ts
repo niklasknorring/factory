@@ -308,7 +308,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (s.state === "invalid") return { ok: false, status: 409, errors: s.errors };
     const b = readBacklog(target.path, s.contract);
     if (!b.ok) return { ok: false, status: 409, errors: b.errors };
-    return { ok: true, target, plan: planBacklog(b.issues, s.contract) };
+    return { ok: true, target, plan: planBacklog(b.issues, s.contract, trace?.lastDoneByIssue(target.name) ?? {}) };
   };
 
   app.get("/api/targets/:name/backlog", (c) => {

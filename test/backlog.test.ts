@@ -155,3 +155,16 @@ test("your queue: the contract's human statuses, by feature then number", () => 
   const noHuman = planBacklog(read(), { ...contract, status: { ...contract.status, human: [] } });
   assert.deepEqual(noHuman.yourQueue, []);
 });
+
+test("planBacklog: a done issue is finished when its last done run ended, else on its status-line day", () => {
+  const a = byPath(read(), "alpha/issues/02-notes.md");
+  const b: Issue = { ...a, path: ".scratch/alpha/issues/09-extra.md", number: 9, statusDate: "2026-09-22" };
+  const c: Issue = { ...a, path: ".scratch/alpha/issues/10-nodate.md", number: 10, statusDate: null };
+  const issues = [...read(), b, c];
+  const plan = planBacklog(issues, contract, { [a.path]: "2026-11-16T14:12:36.826Z" });
+  const get = (p: string) => plan.issues.find((i) => i.path === p)!;
+  assert.equal(get(a.path).finishedAt, "2026-11-16T14:12:36.826Z", "run end time wins");
+  assert.equal(get(b.path).finishedAt, "2026-09-22", "no run: the status-line day");
+  assert.equal(get(c.path).finishedAt, null, "no run and no date: unknown");
+  assert.ok(plan.issues.filter((i) => i.status !== contract.status.done).every((i) => i.finishedAt === null), "only done issues are finished");
+});

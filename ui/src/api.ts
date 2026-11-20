@@ -104,3 +104,105 @@ export function runStatusView(status: Run["status"]): { tone: Tone | "running"; 
       return { tone: "stop", label: "Failed", long: "Failed" };
   }
 }
+
+/* ---- Done lane: finished work, newest first ---- */
+
+const DAY_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const dayKey = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+
+/** True when `finishedAt` is a real timestamp, not just the day from the status line. */
+export const hasFinishTime = (i: { finishedAt: string | null }) => i.finishedAt !== null && !DAY_ONLY.test(i.finishedAt);
+
+/** The local calendar day a done issue was finished on (`YYYY-MM-DD`), or null when undated. */
+export function finishedDay(i: { finishedAt: string | null }): string | null {
+  if (i.finishedAt === null) return null;
+  if (DAY_ONLY.test(i.finishedAt)) return i.finishedAt;
+  const d = new Date(i.finishedAt);
+  return Number.isNaN(d.getTime()) ? null : dayKey(d);
+}
+
+/** Sort key for finish order. A day-only date counts as that day's local noon; undated is null. */
+export function finishedMs(i: { finishedAt: string | null }): number | null {
+  const day = finishedDay(i);
+  if (day === null) return null;
+  if (!hasFinishTime(i)) {
+    const [y, m, d] = day.split("-").map(Number);
+    return new Date(y!, m! - 1, d!, 12).getTime();
+  }
+  return new Date(i.finishedAt!).getTime();
+}
+
+/** Newest first; undated last. Ties keep a stable feature/number order. */
+export function byNewestFinished(a: PlannedIssue, b: PlannedIssue): number {
+  const x = finishedMs(a);
+  const y = finishedMs(b);
+  if (x !== y) return x === null ? 1 : y === null ? -1 : y - x;
+  return a.feature.localeCompare(b.feature) || (b.number ?? 0) - (a.number ?? 0) || a.path.localeCompare(b.path);
+}
+
+export type FinishedGroup = {
+  key: string;
+  /** "Today", "Yesterday", or a short date. */
+  label: string;
+  issues: PlannedIssue[];
+  /** Older than the recent window: the board folds it away until asked. */
+  folded: boolean;
+};
+
+/**
+ * Done issues as day groups, newest first: one group per day for the last `recentDays` days, then a
+ * single folded "Earlier" group (which also holds undated issues).
+ */
+export function groupFinished(issues: PlannedIssue[], now: Date, recentDays = 7): FinishedGroup[] {
+  const sorted = [...issues].sort(byNewestFinished);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const keyAt = (back: number) => dayKey(new Date(today.getFullYear(), today.getMonth(), today.getDate() - back));
+  const recent = new Map<string, PlannedIssue[]>(Array.from({ length: recentDays }, (_, n) => [keyAt(n), []]));
+  const earlier: PlannedIssue[] = [];
+  for (const i of sorted) {
+    const day = finishedDay(i);
+    const bucket = day === null ? undefined : recent.get(day);
+    (bucket ?? earlier).push(i);
+  }
+  const labelOf = (key: string, n: number) => {
+    if (n === 0) return "Today";
+    if (n === 1) return "Yesterday";
+    const [y, m, d] = key.split("-").map(Number);
+    return new Date(y!, m! - 1, d!).toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  };
+  const groups: FinishedGroup[] = [...recent.entries()]
+    .map(([key, list], n) => ({ key, label: labelOf(key, n), issues: list, folded: false }))
+    .filter((g) => g.issues.length > 0);
+  if (earlier.length > 0) groups.push({ key: "earlier", label: "Earlier", issues: earlier, folded: true });
+  return groups;
+}
+
+/** "Finished 14:12" for a timestamp, nothing for a day-only date (the day heading already says it). */
+export function fmtFinishedTime(i: { finishedAt: string | null }): string | null {
+  return hasFinishTime(i) ? new Date(i.finishedAt!).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : null;
+}
+
+/** Finished within the last `hours`: the board marks these so fresh results stand out. */
+export function justFinished(i: { finishedAt: string | null }, now: Date, hours = 24): boolean {
+  if (!hasFinishTime(i)) return false;
+  const age = now.getTime() - finishedMs(i)!;
+  return age >= 0 && age < hours * 3_600_000;
+}
+
+/** "just now", "12 min ago", "3 h ago". For anything under a day old. */
+export function fmtAgo(ms: number): string {
+  const min = Math.max(0, Math.round(ms / 60_000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  return `${Math.floor(min / 60)} h ago`;
+}
+
+/** Date plus time for a finished issue ("16 Nov, 14:12"); just the date when only the day is known. */
+export function fmtFinishedFull(i: { finishedAt: string | null }): string | null {
+  const day = finishedDay(i);
+  if (day === null) return null;
+  const [y, m, d] = day.split("-").map(Number);
+  const date = new Date(y!, m! - 1, d!).toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  const time = fmtFinishedTime(i);
+  return time ? `${date}, ${time}` : date;
+}

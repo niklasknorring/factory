@@ -26,7 +26,15 @@ export type Pick =
   | { state: "blocked"; waitingOn: number[]; missing: number[] }
   | { state: "not-pickable" };
 
-export type PlannedIssue = Issue & { pick: Pick; tone: Tone };
+export type PlannedIssue = Issue & {
+  pick: Pick;
+  tone: Tone;
+  /**
+   * When a done issue was finished: the end of its last done run (an ISO timestamp), else the day in
+   * its status line (`YYYY-MM-DD`, day grain). null for issues that are not done or carry no date.
+   */
+  finishedAt: string | null;
+};
 
 export type Lane = { status: string | null; issues: PlannedIssue[] };
 
@@ -85,8 +93,11 @@ export function readBacklog(root: string, contract: TargetContract): BacklogResu
   return { ok: true, issues };
 }
 
-/** Decide what can run and in which order. Pure. */
-export function planBacklog(issues: Issue[], contract: TargetContract): BacklogPlan {
+/**
+ * Decide what can run and in which order. Pure.
+ * `finishedByPath`: when each issue's last done run ended, from the run history.
+ */
+export function planBacklog(issues: Issue[], contract: TargetContract, finishedByPath: Record<string, string> = {}): BacklogPlan {
   const { status: s } = contract;
   const byFeature = new Map<string, Issue[]>();
   for (const i of issues) byFeature.set(i.feature, [...(byFeature.get(i.feature) ?? []), i]);
@@ -116,7 +127,8 @@ export function planBacklog(issues: Issue[], contract: TargetContract): BacklogP
   const planned = issues.map((i): PlannedIssue => {
     const pick = pickOf(i);
     // A blocked issue is not "ready" yet: its lamp stays idle and the card says why.
-    return { ...i, pick, tone: pick.state === "blocked" ? "idle" : toneOf(i) };
+    const finishedAt = i.status === s.done ? (finishedByPath[i.path] ?? i.statusDate) : null;
+    return { ...i, pick, tone: pick.state === "blocked" ? "idle" : toneOf(i), finishedAt };
   });
 
   const pickOrder = planned
