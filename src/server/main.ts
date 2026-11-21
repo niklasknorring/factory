@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, existsSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
@@ -63,9 +63,17 @@ const bootstrap = new BootstrapService({
   root,
   defaultParent: config.projectsDir ?? dirname(root),
   targetNames: () => config.targets.map((t) => t.name),
+  targetPaths: () => config.targets.map((t) => t.path),
   register(name, path) {
+    const current = loadConfig(configFile);
+    if (!current.ok) return { ok: false, error: current.errors.join("; ") };
+    if (current.config.targets.some((t) => t.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: `A target named "${name}" is already registered. Restart the factory to refresh its targets.` };
+    if (current.config.targets.some((t) => {
+      try { return realpathSync(t.path) === realpathSync(path); } catch { return resolve(t.path) === resolve(path); }
+    })) return { ok: false, error: "This repository is already registered. Restart the factory to refresh its targets." };
     const r = registerTarget(existsSync(configFile) ? readFileSync(configFile, "utf8") : null, path, name);
     if (!r.ok) return r;
+    if (r.name !== name) return { ok: false, error: `The target name "${name}" or path is already registered as "${r.name}".` };
     if (r.changed) writeFileSync(configFile, r.text);
     const target = { name: r.name, path };
     if (!config.targets.some((t) => t.path === path)) {

@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { bootstrapLoop, bootstrapPrompt, BootstrapService, planBootstrap, skillText, type BootstrapView } from "../src/driver/bootstrap.ts";
+import { bootstrapLoop, bootstrapPrompt, onboardPrompt, BootstrapService, planBootstrap, planOnboard, skillText, type BootstrapView } from "../src/driver/bootstrap.ts";
 import { localExecutor } from "../src/driver/executor.ts";
 import { createApp } from "../src/server/app.ts";
 import { EventBus, type FactoryEvent } from "../src/server/events.ts";
@@ -104,6 +104,7 @@ function makeService(o: { check?: () => Promise<{ ok: true } | { ok: false; step
     root: ROOT,
     defaultParent: parent,
     targetNames: () => names,
+    targetPaths: () => registered.map((target) => target.path),
     register(name, path) {
       registered.push({ name, path });
       names.push(name);
@@ -253,4 +254,117 @@ test("api: refuses cross-site writes like every other route, and answers 404 whe
   assert.equal(cross.status, 403);
   const form = await app.request("/api/bootstrap", { method: "POST", headers: { "content-type": "text/plain" }, body: "{}" });
   assert.equal(form.status, 415);
+});
+
+function existingRepo(): string {
+  const path = tmp();
+  git(path, "init", "-q", "-b", "main");
+  writeFileSync(join(path, "README.md"), "# Existing project\n");
+  writeFileSync(join(path, "AGENTS.md"), "# Existing instructions\n");
+  git(path, "add", "README.md", "AGENTS.md");
+  git(path, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial");
+  return path;
+}
+
+test("onboard plan rejects dirty, nested, registered and non-Git paths", () => {
+  const path = existingRepo();
+  const options = { root: ROOT, existingNames: [], existingPaths: [] };
+  assert.ok(planOnboard({ path }, options).ok);
+  assert.ok(!planOnboard({ path: ROOT }, options).ok);
+  assert.ok(!planOnboard({ path: tmp() }, options).ok);
+  mkdirSync(join(path, "nested"));
+  const nested = planOnboard({ path: join(path, "nested") }, options);
+  assert.ok(!nested.ok && nested.errors.some((e) => /repository root/.test(e)));
+  const registered = planOnboard({ path }, { ...options, existingPaths: [path] });
+  assert.ok(!registered.ok && registered.errors.some((e) => /already registered/.test(e)));
+  writeFileSync(join(path, "README.md"), "owner's changes");
+  const dirty = planOnboard({ path }, options);
+  assert.ok(!dirty.ok && dirty.errors.some((e) => /uncommitted changes/.test(e)));
+});
+
+test("onboard job preserves existing code, runs the onboard skill, verifies and registers", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const { service, registered, argsFile } = makeService();
+  const path = existingRepo();
+  const start = service.startOnboard({ path, name: "suite", brief: "Extend this project." });
+  assert.ok(start.ok, start.ok ? "" : start.errors.join("; "));
+  const job = await finished(service, start.job.id);
+  assert.equal(job.kind, "onboard");
+  assert.equal(job.status, "done", job.error ?? "");
+  assert.deepEqual(job.steps.map((s) => s.state), ["done", "done", "done", "done"]);
+  assert.deepEqual(registered, [{ name: "suite", path }]);
+  assert.equal(readFileSync(join(path, "README.md"), "utf8"), "# Existing project\n");
+  assert.equal(readFileSync(join(path, "AGENTS.md"), "utf8"), "# Existing instructions\n");
+  assert.equal(git(path, "status", "--porcelain"), "");
+  assert.ok(job.checks?.every((c) => c.ok));
+  const args = JSON.parse(readFileSync(argsFile, "utf8"));
+  assert.equal(args.cwd, path);
+  assert.match(args.argv.join(" "), /# Skill: onboard/);
+  assert.doesNotMatch(args.argv.join(" "), /# Skill: bootstrap/);
+  assert.match(onboardPrompt({ root: ROOT, path, brief: "" }), /Never overwrite existing files/);
+});
+
+test("onboard failures do not register an incomplete target", async () => {
+  process.env.FAKE_BOOT = "dirty";
+  const { service, registered } = makeService();
+  const started = service.startOnboard({ path: existingRepo() });
+  assert.ok(started.ok);
+  const job = await finished(service, started.job.id);
+  assert.equal(job.status, "failed");
+  assert.equal(job.steps.find((s) => s.id === "verify")?.state, "failed");
+  assert.match(job.error!, /git state/);
+  assert.deepEqual(registered, []);
+});
+
+test("onboard recovers from a denied Git command in the same agent session", async () => {
+  process.env.FAKE_BOOT = "approval";
+  const { service, registered, argsFile } = makeService();
+  const path = existingRepo();
+  const started = service.startOnboard({ path, name: "approval" });
+  assert.ok(started.ok);
+  const job = await finished(service, started.job.id);
+  assert.equal(job.status, "done", job.error ?? "");
+  const args = JSON.parse(readFileSync(argsFile, "utf8")) as { argv: string[] };
+  assert.ok(args.argv.includes("--resume"), "the correction resumes the original session");
+  assert.ok(args.argv.some((s) => /git add/.test(s) && /without.*-C/i.test(s)));
+  assert.deepEqual(job.usage, { amount: 0.52, unit: "usd" });
+  assert.deepEqual(registered, [{ name: "approval", path }]);
+  assert.equal(git(path, "status", "--porcelain"), "");
+});
+
+test("onboard stops after one unsuccessful permission correction and explains the denial", async () => {
+  process.env.FAKE_BOOT = "approval-uncommitted";
+  const { service, registered, argsFile } = makeService();
+  const started = service.startOnboard({ path: existingRepo() });
+  assert.ok(started.ok);
+  const job = await finished(service, started.job.id);
+  assert.equal(job.status, "failed");
+  assert.match(job.error!, /Git command was denied/);
+  assert.ok((JSON.parse(readFileSync(argsFile, "utf8")) as { argv: string[] }).argv.includes("--resume"));
+  assert.deepEqual(job.usage, { amount: 0.2, unit: "usd" });
+  assert.deepEqual(registered, []);
+});
+
+test("onboard verifies the instructions even when the backlog and Git checks pass", async () => {
+  process.env.FAKE_BOOT = "missing-doc";
+  const { service, registered } = makeService();
+  const started = service.startOnboard({ path: existingRepo() });
+  assert.ok(started.ok);
+  const job = await finished(service, started.job.id);
+  assert.equal(job.status, "failed");
+  assert.match(job.error!, /onboarding files: missing: CLAUDE\.md/);
+  assert.deepEqual(registered, []);
+});
+
+test("onboard API validates and starts existing-repository jobs", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const { service, parent } = makeService();
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: parent, targets: [] }, { bootstrap: service });
+  const post = (body: unknown) => app.request("/api/onboard", { method: "POST", headers: json, body: JSON.stringify(body) });
+  assert.equal((await post({ path: "relative" })).status, 400);
+  const response = await post({ path: existingRepo(), name: "existing" });
+  assert.equal(response.status, 202);
+  const job = await response.json() as BootstrapView;
+  assert.equal(job.kind, "onboard");
+  assert.equal((await finished(service, job.id)).status, "done");
 });

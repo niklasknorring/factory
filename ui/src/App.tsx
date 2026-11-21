@@ -59,7 +59,7 @@ export function App() {
 
   return (
     <div className="shell">
-      <Rail targets={targets} live={live} selected={place.target} view={place.view} go={go} />
+      <Rail targets={targets} live={live} selected={place.target} view={place.view} go={go} groupsVersion={targetsVersion} />
       {place.view === "bootstrap" ? (
         <NewProjectPage place={place} go={go} signal={projectSignal} />
       ) : (

@@ -188,6 +188,105 @@ body {
   background: var(--panel);
 }
 
+.rail-heading-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space);
+}
+
+.rail-text-button {
+  padding: 3px 0;
+  border: 0;
+  background: none;
+  color: var(--ink-soft);
+  font: inherit;
+  font-size: var(--step--1);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.rail-text-button:hover {
+  color: var(--ink);
+}
+
+.target-groups {
+  display: grid;
+  gap: var(--space);
+}
+
+.target-group > summary,
+.ungrouped-heading {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space);
+  padding: 7px 0 5px;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+.target-group > summary {
+  cursor: pointer;
+  list-style: none;
+}
+
+.target-group > summary::-webkit-details-marker { display: none; }
+.target-group > summary::before {
+  content: "›";
+  color: var(--ink);
+  font-size: 1.15rem;
+  line-height: 1;
+}
+.target-group[open] > summary::before { transform: rotate(90deg); }
+.group-title { flex: 1; overflow-wrap: anywhere; color: var(--ink); }
+.group-count, .ungrouped-heading span { font-weight: 400; white-space: nowrap; }
+.target-group .targets { margin-top: 3px; }
+
+.group-editor {
+  display: grid;
+  gap: var(--space);
+  margin: 0 0 calc(var(--space) * 2);
+  padding: calc(var(--space) * 1.5);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--panel);
+}
+.group-editor-name, .group-assignment, .group-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+}
+.group-editor input, .group-editor select {
+  min-width: 0;
+  padding: 5px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--step--1);
+}
+.group-editor-name input { flex: 1; width: 100%; }
+.group-add { justify-self: start; }
+.group-assignment { justify-content: space-between; font-size: var(--step--1); }
+.group-assignment span { min-width: 0; overflow-wrap: anywhere; }
+.group-assignment select { max-width: 55%; }
+.group-actions > button:first-child {
+  padding: 5px 9px;
+  border: 1px solid var(--ink);
+  border-radius: var(--r-ctl);
+  background: var(--ink);
+  color: var(--rail);
+  font: inherit;
+  font-size: var(--step--1);
+  cursor: pointer;
+}
+.group-actions button:disabled { opacity: 0.6; cursor: wait; }
+.group-error { margin: 0; color: var(--lamp-stop); font-size: var(--step--1); }
+
 .targets {
   display: grid;
   gap: 2px;
@@ -2474,6 +2573,35 @@ kbd {
 
 .project-form {
   max-width: 40rem;
+}
+
+.project-modes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space);
+  max-width: 40rem;
+  margin-bottom: calc(var(--space) * 2);
+}
+.project-modes button {
+  display: grid;
+  gap: 2px;
+  padding: calc(var(--space) * 1.5);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.project-modes button[aria-pressed="true"] {
+  border-color: var(--ink);
+  background: var(--raised);
+  box-shadow: var(--lift), inset 3px 0 0 var(--ink);
+}
+.project-modes button span, .job-kind {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
 }
 
 .project-form .where {

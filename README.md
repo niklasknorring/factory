@@ -15,6 +15,17 @@ npm run dev                            # open http://127.0.0.1:4701
 
 ## Onboarding a new project
 
+From the dashboard, choose **New project** then **Onboard existing**. Enter the
+absolute path to a clean local Git repository and optionally a target name and
+priorities. An agent follows the bundled onboarding skill: it reads the project,
+creates missing factory instructions and a backlog, may run its checks, and
+commits onboarding changes on the current branch. The factory verifies the
+result before registering it and displaying its board. It never pushes or
+deploys. If onboarding fails or is stopped, the existing repository and any
+changes made so far remain in place; inspect them before retrying.
+If a Git permission denial leaves onboarding files uncommitted, the factory
+resumes the agent once with a correction and checks the result again.
+
 One-time, so `/onboard` works in any session:
 
 ```
@@ -296,6 +307,11 @@ The **New issue** tab adds to a target's backlog without leaving the factory.
 - Nothing is written while a run is active on the target.
 
 ### Filing in several targets from one prompt
+
+The rail's **Organize** control creates collapsible display groups and assigns
+targets to them. Targets can remain ungrouped; removing a group only ungroups
+its targets. Display groups are stored in `dataDir/rail-groups.json`, persist
+across restarts, and do not grant cross-target issue filing.
 
 Targets that belong together (tree-cms renders into family-tree, say) can be
 grouped in `factory.json`:

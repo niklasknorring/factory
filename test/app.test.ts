@@ -52,6 +52,43 @@ test("targets report reachability and contract state", async () => {
   assert.equal(byName.gone.contract, undefined);
 });
 
+test("sidebar groups persist separately from issue-filing groups and reject stale edits", async () => {
+  const dataDir = dir("rail-groups");
+  const config = {
+    host: "127.0.0.1",
+    port: 4700,
+    dataDir,
+    targets: [{ name: "valid", path: valid }, { name: "missing", path: missing }],
+    groups: [{ name: "filing", targets: ["valid", "missing"] }],
+  };
+  const groupedApp = createApp(config);
+  const postGroups = (groups: unknown, original: unknown) => groupedApp.request("/api/rail-groups", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ groups, original }),
+  });
+  assert.deepEqual(await (await groupedApp.request("/api/rail-groups")).json(), []);
+  const groups = [{ name: "Suite", targets: ["valid"] }, { name: "Hobbies", targets: [] }];
+  assert.equal((await postGroups(groups, [])).status, 200);
+  assert.deepEqual(await (await createApp(config).request("/api/rail-groups")).json(), groups);
+  assert.deepEqual(config.groups, [{ name: "filing", targets: ["valid", "missing"] }]);
+  assert.equal((await postGroups([], [])).status, 409);
+  assert.equal((await postGroups([{ name: "A", targets: ["valid"] }, { name: "B", targets: ["valid"] }], groups)).status, 400);
+  assert.equal((await postGroups([{ name: " ", targets: [] }], groups)).status, 400);
+  assert.deepEqual(await (await groupedApp.request("/api/rail-groups")).json(), groups);
+  assert.equal((await postGroups([{ name: "Suite", targets: ["missing"] }], groups)).status, 200);
+  assert.deepEqual(await (await groupedApp.request("/api/rail-groups")).json(), [{ name: "Suite", targets: ["missing"] }]);
+});
+
+test("sidebar group read errors are reported rather than silently discarded", async () => {
+  const dataDir = dir("rail-groups-bad");
+  writeFileSync(join(dataDir, "rail-groups.json"), "not json");
+  const groupedApp = createApp({ host: "127.0.0.1", port: 4700, dataDir, targets: [] });
+  const response = await groupedApp.request("/api/rail-groups");
+  assert.equal(response.status, 500);
+  assert.match(((await response.json()) as { errors: string[] }).errors[0]!, /Cannot read project groups/);
+});
+
 test("the project agent menu keeps separate settings for each agent and other loops", async () => {
   const path = dir("agent-switch");
   const contractPath = join(path, CONTRACT_FILE);

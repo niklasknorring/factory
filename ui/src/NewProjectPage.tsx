@@ -13,6 +13,7 @@ import { Problem } from "./Problem.tsx";
  */
 export function NewProjectPage({ place, go, signal }: { place: Place; go: (p: Place, mode?: "push" | "replace") => void; signal: number }) {
   const [page, setPage] = useState<Load<BootstrapPage>>({ state: "loading" });
+  const [mode, setMode] = useState<"new" | "onboard">("new");
 
   useEffect(() => {
     let live = true;
@@ -33,8 +34,7 @@ export function NewProjectPage({ place, go, signal }: { place: Place; go: (p: Pl
           New project
         </h2>
         <p className="new-intro">
-          Describe what you want to build. The factory creates the folder and a git repository, writes starter code that already passes its
-          checks, and an agent turns your description into instructions, a PRD and a backlog it can start on.
+          Start from scratch or bring an existing repository into the factory.
         </p>
       </header>
 
@@ -43,12 +43,24 @@ export function NewProjectPage({ place, go, signal }: { place: Place; go: (p: Pl
       {open ? (
         <>
           <a className="quiet-link" {...linkTo(at(null), go)}>
-            Start another project
+            Add another project
           </a>
           <JobView job={open} go={go} />
         </>
       ) : (
-        page.state === "ready" && <ProjectForm info={page.data.info} onStarted={(id) => go(at(id))} />
+        page.state === "ready" && (
+          <>
+            <div className="project-modes" role="group" aria-label="How to add a project">
+              <button type="button" aria-pressed={mode === "new"} onClick={() => setMode("new")}>
+                <strong>Create new</strong><span>Start with a new folder and starter code</span>
+              </button>
+              <button type="button" aria-pressed={mode === "onboard"} onClick={() => setMode("onboard")}>
+                <strong>Onboard existing</strong><span>Bring in a Git repository on this machine</span>
+              </button>
+            </div>
+            {mode === "new" ? <ProjectForm info={page.data.info} onStarted={(id) => go(at(id))} /> : <OnboardForm info={page.data.info} onStarted={(id) => go(at(id))} />}
+          </>
+        )
       )}
 
       {jobs.length > 0 && (
@@ -60,7 +72,7 @@ export function NewProjectPage({ place, go, signal }: { place: Place; go: (p: Pl
             {jobs.map((j) => (
               <li key={j.id} aria-current={j.id === place.job ? "true" : undefined}>
                 <a {...linkTo(at(j.id), go)} className="draft-link">
-                  {j.name}
+                  {j.name} <span className="job-kind">{j.kind === "onboard" ? "Existing repo" : "New project"}</span>
                 </a>
                 <span className="chat-when">
                   <Lamp tone={lampFor(j.status === "running" ? "running" : j.status === "done" ? "done" : "failed")} /> {STATUS_WORDS[j.status]}
@@ -72,6 +84,51 @@ export function NewProjectPage({ place, go, signal }: { place: Place; go: (p: Pl
         </section>
       )}
     </main>
+  );
+}
+
+function OnboardForm({ info, onStarted }: { info: BootstrapPage["info"]; onStarted: (id: string) => void }) {
+  const [path, setPath] = useState("");
+  const [name, setName] = useState("");
+  const [brief, setBrief] = useState("");
+  const [agent, setAgent] = useState(info.agents.find((a) => !a.unavailable)?.name ?? "claude");
+  const [state, setState] = useState<{ busy?: boolean; errors?: string[] }>({});
+  const chosen = info.agents.find((a) => a.name === agent);
+  const ready = path.trim() && !chosen?.unavailable && !state.busy;
+
+  return (
+    <form className="answer-form write-form project-form" aria-label="Onboard existing project" onSubmit={async (e) => {
+      e.preventDefault();
+      if (!ready) return;
+      setState({ busy: true });
+      const result = await post<BootstrapView>("/api/onboard", { path: path.trim(), name: name.trim(), brief: brief.trim(), agent });
+      if (result.state === "ready") onStarted(result.data.id);
+      else setState({ errors: result.state === "error" ? result.errors : ["Starting failed."] });
+    }}>
+      <p className="hint">The agent reads the repository and writes its factory instructions, PRDs and backlog. The factory checks the result before adding it to the board.</p>
+      <span className="write-row">
+        <label htmlFor="onboard-path">Repository path</label>
+        <input id="onboard-path" value={path} placeholder="/path/to/repository" spellCheck={false} autoCapitalize="off" autoComplete="off" onChange={(e) => setPath(e.target.value)} />
+      </span>
+      <span className="write-row">
+        <label htmlFor="onboard-name">Target name</label>
+        <input id="onboard-name" value={name} placeholder="Optional; defaults to folder name" spellCheck={false} autoCapitalize="off" autoComplete="off" onChange={(e) => setName(e.target.value)} />
+      </span>
+      <label htmlFor="onboard-brief">What should it become? <span className="hint">(optional)</span></label>
+      <textarea id="onboard-brief" value={brief} rows={4} placeholder="Add context or priorities for the backlog, if you have them." onChange={(e) => setBrief(e.target.value)} />
+      <span className="write-row">
+        <label htmlFor="onboard-agent">Agent</label>
+        <select id="onboard-agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+          {info.agents.map((a) => <option key={a.name} value={a.name} disabled={!!a.unavailable}>{agentLabel(a.name)}{a.unavailable ? " (not installed)" : ""}</option>)}
+        </select>
+      </span>
+      {chosen?.unavailable && <p className="run-error">{chosen.unavailable}</p>}
+      <p className="hint">Use a clean working tree. The agent may run the repository's checks and commit onboarding files on the current branch. Nothing is pushed or deployed.</p>
+      <span className="answer-actions">
+        <button type="submit" disabled={!ready}>{state.busy ? "Starting…" : "Onboard project"}</button>
+      </span>
+      {state.errors && <Problem title="The repository can't be onboarded yet" errors={state.errors} />}
+    </form>
   );
 }
 

@@ -27,6 +27,7 @@ import { agentNames } from "../agents/registry.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
 import type { DrainOptions } from "../core/drain.ts";
 import type { Target } from "./config.ts";
+import { readRailGroups, validateRailGroups, writeRailGroups, type RailGroup } from "./rail-groups.ts";
 
 export type ContractView = { state: "valid" } | { state: "missing" } | { state: "invalid"; errors: string[] };
 
@@ -203,6 +204,18 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     return r.ok ? c.json(r.job, 202) : c.json({ errors: r.errors }, 400);
   });
 
+  app.post("/api/onboard", async (c) => {
+    if (!bootstrap) return c.json({ errors: ["this server cannot onboard projects"] }, 404);
+    const body: unknown = await c.req.json().catch(() => null);
+    if (typeof body !== "object" || body === null || Array.isArray(body)) {
+      return c.json({ errors: ['send {"path": "<absolute repository path>", "name": "<optional name>", "brief": "<optional description>", "agent": "claude"}'] }, 400);
+    }
+    const data = body as Record<string, unknown>;
+    const text = (v: unknown) => (typeof v === "string" ? v : undefined);
+    const r = bootstrap.startOnboard({ path: text(data.path), name: text(data.name), brief: text(data.brief), agent: text(data.agent) });
+    return r.ok ? c.json(r.job, 202) : c.json({ errors: r.errors }, 400);
+  });
+
   app.get("/api/bootstrap/:id", (c) => {
     const job = bootstrap?.get(c.req.param("id"));
     return job ? c.json(job satisfies BootstrapView) : c.json({ errors: ["no such project job"] }, 404);
@@ -213,6 +226,33 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   );
 
   app.get("/api/agents/limits", async (c) => c.json<AgentLimitsView[]>(limits ? await limits.view() : []));
+
+  app.get("/api/rail-groups", (c) => {
+    try {
+      return c.json(readRailGroups(config.dataDir));
+    } catch (error) {
+      return c.json({ errors: [`Cannot read project groups: ${(error as Error).message}`] }, 500);
+    }
+  });
+
+  app.post("/api/rail-groups", async (c) => {
+    const body: unknown = await c.req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) return c.json({ errors: ["Send groups and the original groups."] }, 400);
+    const { groups, original } = body as Record<string, unknown>;
+    const errors = [...validateRailGroups(groups), ...validateRailGroups(original)];
+    if (errors.length) return c.json({ errors }, 400);
+    try {
+      const current = readRailGroups(config.dataDir);
+      if (JSON.stringify(current) !== JSON.stringify(original)) {
+        return c.json({ errors: ["Project groups changed elsewhere. Cancel and reopen the editor to see the latest groups."] }, 409);
+      }
+      writeRailGroups(config.dataDir, groups as RailGroup[]);
+      bus?.publish({ type: "targets-changed" });
+      return c.json(groups);
+    } catch (error) {
+      return c.json({ errors: [`Cannot save project groups: ${(error as Error).message}`] }, 500);
+    }
+  });
 
   // Read on every request: the contract lives in another repo and may change at any time.
   app.get("/api/targets", (c) =>

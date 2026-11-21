@@ -11,9 +11,9 @@ export type Report = { ok: boolean; checks: Check[]; ready: number; total: numbe
  * Is the target ready for the factory to run? Same checks the factory makes before a run
  * (contract, backlog, clean tree, branch, a commit) plus the things that make a run succeed:
  * the loop's skill exists and speaks the result-block protocol, every ready issue has acceptance.
- * `registered` is whether factory.json lists the target; the caller knows, this module doesn't read it.
+ * `registered` is whether factory.json lists the target; omit it when checking before registration.
  */
-export async function verifyTarget(path: string, o: { registered: boolean }): Promise<Report> {
+export async function verifyTarget(path: string, o: { registered?: boolean }): Promise<Report> {
   const checks: Check[] = [];
   const add = (name: string, ok: boolean, detail: string) => void checks.push({ name, ok, detail });
 
@@ -56,7 +56,7 @@ export async function verifyTarget(path: string, o: { registered: boolean }): Pr
   const pre = await preflight(path, first, contract.branch);
   add("git state", pre.ok, pre.ok ? `clean, on ${contract.branch}, has commits` : pre.reasons.join("; "));
 
-  add("registered", o.registered, o.registered ? "listed in factory.json" : "not in factory.json");
+  if (o.registered !== undefined) add("registered", o.registered, o.registered ? "listed in factory.json" : "not in factory.json");
 
   return finish(checks, ready.length, backlog.issues.length);
 }
