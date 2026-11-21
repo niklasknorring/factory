@@ -1858,6 +1858,14 @@ kbd {
   background: var(--panel);
 }
 
+.project-chat {
+  max-width: 46rem;
+}
+
+.project-chat .chat {
+  height: min(36rem, 60vh);
+}
+
 .chat .section-title {
   margin-top: 0;
 }

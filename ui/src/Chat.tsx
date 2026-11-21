@@ -22,8 +22,8 @@ export type ChatApi = { base: string; params: Record<string, string> };
 export type Applied = CreatedView;
 
 /**
- * A chat with an agent that reads the target's code and docs: the triage chat on an issue, or an
- * intake draft. It changes nothing itself; its proposals reach the backlog only through Apply.
+ * A chat with an agent that reads the target's code and docs: an issue, intake draft or project.
+ * Its proposals reach the backlog only through Apply.
  * An intake chat without a draft yet starts one with its first message (`onStarted`).
  */
 export function Chat({
@@ -39,6 +39,7 @@ export function Chat({
   peerFeatures,
   onStarted,
   onApplied,
+  loadWithoutParams = false,
 }: {
   api: ChatApi;
   signal: number;
@@ -55,6 +56,8 @@ export function Chat({
   peerFeatures?: Record<string, string[]>;
   onStarted?: (draft: string) => void;
   onApplied?: (r: Applied) => void;
+  /** Project chats have no identifying query parameters but already have a transcript. */
+  loadWithoutParams?: boolean;
 }) {
   const [view, setView] = useState<Load<ChatView>>({ state: "loading" });
   // Bumped by our own actions, so the page doesn't depend on the live stream alone.
@@ -71,7 +74,7 @@ export function Chat({
   const { base, params } = api;
   const query = new URLSearchParams(params).toString();
   // A chat that doesn't exist yet: nothing to load until the first message starts it.
-  const unstarted = query === "";
+  const unstarted = query === "" && !loadWithoutParams;
 
   useEffect(() => {
     setView(unstarted ? { state: "ready", data: { messages: [], live: null } } : { state: "loading" });
@@ -84,7 +87,7 @@ export function Chat({
   useEffect(() => {
     if (unstarted) return;
     let live = true;
-    load<ChatView>(`${base}?${query}`).then(
+    load<ChatView>(query ? `${base}?${query}` : base).then(
       (v) =>
         // A failed background refresh keeps the transcript on screen.
         live &&
@@ -95,7 +98,7 @@ export function Chat({
     return () => {
       live = false;
     };
-  }, [base, query, signal, tick]);
+  }, [base, query, signal, tick, unstarted]);
 
   // Follow the conversation, unless the owner has scrolled up to read.
   useEffect(() => {
@@ -498,6 +501,7 @@ function Answering({
   onChange: () => void;
 }) {
   const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
   const last = live.activity.at(-1);
   return (
     <article
@@ -519,12 +523,18 @@ function Answering({
         disabled={stopping}
         onClick={async () => {
           setStopping(true);
-          await post(`${api.base}/stop`, api.params);
+          setStopError(null);
+          const result = await post(`${api.base}/stop`, api.params);
+          if (result.state !== "ready") {
+            setStopError(result.state === "error" ? result.errors[0] ?? "Could not stop the agent." : "Could not stop the agent.");
+            setStopping(false);
+          }
           onChange();
         }}
       >
         {stopping ? "Stopping…" : "Stop answering"}
       </button>
+      {stopError && <p className="run-error" role="alert">{stopError}</p>}
     </article>
   );
 }

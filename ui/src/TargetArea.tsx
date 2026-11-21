@@ -20,6 +20,7 @@ import { RunPage } from "./RunPage.tsx";
 import { NewIssuePage } from "./NewIssuePage.tsx";
 import { PushPage } from "./PushPage.tsx";
 import { BranchBar } from "./BranchBar.tsx";
+import { Chat } from "./Chat.tsx";
 import type { PushView } from "./api.ts";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -361,6 +362,9 @@ export function TargetArea({
             <a {...linkTo(at("new"), go)} aria-current={place.view === "new" && !place.issue ? "page" : undefined}>
               New issue
             </a>
+            <a {...linkTo(at("project-chat"), go)} aria-current={place.view === "project-chat" && !place.issue ? "page" : undefined}>
+              Chat
+            </a>
             {target.pushable && (
               <a {...linkTo(at("push"), go)} aria-current={place.view === "push" && !place.issue ? "page" : undefined}>
                 Push{toPush !== null && <span className="tab-count">{toPush}</span>}
@@ -382,6 +386,19 @@ export function TargetArea({
         />
       ) : !ready ? (
         <NotReady target={target} />
+      ) : place.view === "project-chat" && !place.issue ? (
+        <div className="project-chat">
+          <Chat
+            key={target.name}
+            api={{ base: `/api/targets/${encodeURIComponent(target.name)}/project-chat`, params: {} }}
+            signal={chatSignal}
+            canApply={false}
+            loadWithoutParams
+            title={`Chat with ${target.name}`}
+            intro="Ask about this project, its code or Git history. The agent reads the repository and does not change it."
+            placeholder="Ask a question about this project"
+          />
+        </div>
       ) : plan.state === "loading" ? (
         <p className="empty">Reading the backlog…</p>
       ) : plan.state === "error" ? (

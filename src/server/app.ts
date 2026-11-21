@@ -28,6 +28,7 @@ import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from ".
 import type { DrainOptions } from "../core/drain.ts";
 import type { Target } from "./config.ts";
 import { readRailGroups, validateRailGroups, writeRailGroups, type RailGroup } from "./rail-groups.ts";
+import { PROJECT_CHAT_KEY } from "../core/chat-keys.ts";
 
 export type ContractView = { state: "valid" } | { state: "missing" } | { state: "invalid"; errors: string[] };
 
@@ -550,6 +551,39 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     const path = dir && isImageName(file) ? join(dir, file) : null;
     if (!path || !existsSync(path)) return c.json({ errors: ["no such image"] }, 404);
     return c.body(readFileSync(path), 200, { "content-type": imageType(file)!, "cache-control": "private, max-age=31536000, immutable" });
+  });
+
+  const projectChatTarget = (name: string) => {
+    if (!chat) return { ok: false as const, status: 503 as const, errors: ["this server was started without chat"] };
+    const target = config.targets.find((t) => t.name === name);
+    if (!target) return { ok: false as const, status: 404 as const, errors: [`no target named "${name}"`] };
+    if (!existsSync(target.path)) return { ok: false as const, status: 409 as const, errors: [`folder not found: ${target.path}`] };
+    const contract = loadContract(target.path);
+    if (contract.state !== "valid") return { ok: false as const, status: 409 as const, errors: ["the target contract is missing or invalid"] };
+    return { ok: true as const, target, contract: contract.contract, chat };
+  };
+
+  app.get("/api/targets/:name/project-chat", (c) => {
+    const t = projectChatTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const messages = t.chat.store.messages(t.target.name, PROJECT_CHAT_KEY).map((m): ChatMessageView => ({ ...m, prose: m.text, proposal: null }));
+    return c.json({ messages, live: t.chat.service.live(t.target.name, PROJECT_CHAT_KEY) } satisfies ChatView);
+  });
+
+  app.post("/api/targets/:name/project-chat", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { text?: unknown; images?: unknown } | null;
+    const said = messageOf(body);
+    if (!said.ok) return c.json({ errors: [said.error ?? 'send {"text": "<message>", "images": ["<data URL>"]}'] }, 400);
+    const t = projectChatTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const result = t.chat.service.sendProject(t.target, t.contract, said.text, said.images);
+    return result.ok ? c.json({ sent: true }, 202) : c.json({ errors: [result.error] }, 409);
+  });
+
+  app.post("/api/targets/:name/project-chat/stop", (c) => {
+    const t = projectChatTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    return t.chat.service.stop(t.target.name, PROJECT_CHAT_KEY) ? c.json({ stopping: true }, 202) : c.json({ errors: ["the agent is not answering"] }, 409);
   });
 
   // Triage chat: one kept agent session per issue. The agent reads; Apply writes.

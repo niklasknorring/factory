@@ -5,6 +5,7 @@ import { useLive } from "./live.ts";
 import { usePlace } from "./nav.ts";
 import { Rail } from "./Rail.tsx";
 import { NewProjectPage } from "./NewProjectPage.tsx";
+import { PROJECT_CHAT_KEY } from "../../src/core/chat-keys.ts";
 
 export function App() {
   const [targets, setTargets] = useState<Load<TargetView[]>>({ state: "loading" });
@@ -37,7 +38,8 @@ export function App() {
     if (e.type === "resync" || (e.type === "backlog-changed" && e.target === place.target)) setVersion((v) => v + 1);
     // Intake drafts are chats too; the New issue page lists them, so any of this target's counts.
     const intake = e.type === "chat-changed" && e.target === place.target && place.view === "new" && e.issue.startsWith("intake:");
-    if (e.type === "resync" || intake || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
+    const projectChat = e.type === "chat-changed" && e.target === place.target && place.view === "project-chat" && e.issue === PROJECT_CHAT_KEY;
+    if (e.type === "resync" || intake || projectChat || (e.type === "chat-changed" && e.target === place.target && e.issue === place.issue)) {
       setChatSignal((n) => n + 1);
     }
     if (e.type === "resync" || e.type === "bootstrap-changed") setProjectSignal((n) => n + 1);

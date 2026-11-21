@@ -24,7 +24,7 @@ export type ChatMessage = {
   images: string[];
 };
 
-/** Triage chat transcripts and their agent sessions, in the factory's SQLite database. One session per issue. */
+/** Chat transcripts and their agent sessions, in the factory's SQLite database. */
 export class ChatStore {
   constructor(
     private db: DatabaseSync,

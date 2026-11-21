@@ -7,6 +7,7 @@ import { createApp } from "../src/server/app.ts";
 import { EventBus } from "../src/server/events.ts";
 import { ChatService } from "../src/driver/chat.ts";
 import { ChatStore } from "../src/driver/chat-store.ts";
+import { PROJECT_CHAT_KEY } from "../src/core/chat-keys.ts";
 import { localExecutor } from "../src/driver/executor.ts";
 import { TraceStore } from "../src/driver/trace.ts";
 import { copilotTranscript, editContract, FIX, gitOut, gitTarget } from "./helpers.ts";
@@ -56,7 +57,7 @@ function makeApp(dataDir = mkdtempSync(join(tmpdir(), "factory-chat-")), path = 
   };
   const args = () => JSON.parse(readFileSync(argsFile, "utf8")).argv as string[];
   const session = () => JSON.parse(readFileSync(argsFile, "utf8")).session as string;
-  return { app, path, dataDir, say, view, apply, settled, args, session, service };
+  return { app, path, dataDir, say, view, apply, settled, args, session, service, store, bus };
 }
 
 test("two messages share one session; the transcript survives a restart", async () => {
@@ -91,6 +92,89 @@ test("two messages share one session; the transcript survives a restart", async 
   );
   assert.deepEqual(v.messages[1].usage, { amount: 0.05, unit: "usd" });
   assert.equal(v.live, null);
+});
+
+test("project chat answers independently of issue chat and resumes across a restart", async () => {
+  const c = makeApp();
+  const url = "/api/targets/fixture/project-chat";
+  const events: string[] = [];
+  c.bus.subscribe((event) => {
+    if (event.type === "chat-changed") events.push(`${event.target}/${event.issue}`);
+  });
+  const say = (text: string) => c.app.request(url, { method: "POST", headers: json, body: JSON.stringify({ text }) });
+  const settled = async () => {
+    for (let i = 0; i < 200 && c.service.isActive("fixture", PROJECT_CHAT_KEY); i++) await new Promise((r) => setTimeout(r, 25));
+    assert.equal(c.service.isActive("fixture", PROJECT_CHAT_KEY), false);
+  };
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "The latest commit is abc123.");
+  assert.deepEqual(await (await c.app.request(url)).json(), { messages: [], live: null });
+  assert.equal((await say("What is the latest commit?")).status, 202);
+  assert.equal((await say("One more question")).status, 409);
+  await settled();
+  const first = c.args();
+  const sid = first[first.indexOf("--session-id") + 1]!;
+  assert.match(first[first.indexOf("-p") + 1]!, /local Git history[\s\S]*read-only conversation[\s\S]*What is the latest commit\?$/);
+  assert.ok(first.includes("--disallowedTools") && first.includes("Write"));
+  assert.deepEqual((await c.view()).messages, [], "project chat does not appear on an issue");
+  assert.ok(events.includes(`fixture/${PROJECT_CHAT_KEY}`), "live events identify the project chat");
+  const other = createApp(
+    { host: "127.0.0.1", port: 4700, dataDir: c.dataDir, targets: [{ name: "other", path: c.path }] },
+    { chat: { service: c.service, store: c.store } },
+  );
+  assert.deepEqual(await (await other.request("/api/targets/other/project-chat")).json(), { messages: [], live: null });
+
+  assert.equal((await say("And the deployment URL?")).status, 202);
+  await settled();
+  const second = c.args();
+  assert.equal(second[second.indexOf("--resume") + 1], sid);
+  assert.equal(second[second.indexOf("-p") + 1], "And the deployment URL?");
+
+  const again = makeApp(c.dataDir, c.path);
+  const view = await (await again.app.request(url)).json() as any;
+  assert.deepEqual(view.messages.map((m: any) => [m.role, m.text, m.proposal]), [
+    ["owner", "What is the latest commit?", null],
+    ["agent", "The latest commit is abc123.", null],
+    ["owner", "And the deployment URL?", null],
+    ["agent", "The latest commit is abc123.", null],
+  ]);
+  assert.equal(view.live, null);
+});
+
+test("project chat validates requests and uses the contract's chat agent", async () => {
+  const path = gitTarget();
+  editContract(path, (contract) => {
+    contract.chatAgent = "copilot";
+    contract.backlog = "absent/*.md";
+  });
+  const c = makeApp(undefined, path);
+  const url = "/api/targets/fixture/project-chat";
+  const send = (body: object) => c.app.request(url, { method: "POST", headers: json, body: JSON.stringify(body) });
+  assert.equal((await c.app.request("/api/targets/fixture/backlog")).status, 409);
+  assert.equal((await c.app.request(url)).status, 200, "chat works even when the backlog cannot be read");
+  assert.equal((await c.app.request("/api/targets/missing/project-chat")).status, 404);
+  assert.equal((await send({ text: " " })).status, 400);
+  assert.equal((await c.app.request(`${url}/stop`, { method: "POST", headers: json, body: "{}" })).status, 409);
+  process.env.FAKE_TRANSCRIPT = copilotTranscript(c.dataDir, "Look in README.md.");
+  assert.equal((await send({ text: "Where is it?" })).status, 202);
+  for (let i = 0; i < 200 && c.service.isActive("fixture", PROJECT_CHAT_KEY); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(c.service.isActive("fixture", PROJECT_CHAT_KEY), false);
+  assert.ok(c.args().includes("--deny-tool=write"));
+  const view = await (await c.app.request(url)).json() as any;
+  assert.equal(view.messages[1].text, "Look in README.md.");
+  assert.deepEqual(view.messages[1].usage, { amount: 0.33, unit: "premium-requests" });
+});
+
+test("project chat can be stopped immediately after sending", async () => {
+  const c = makeApp();
+  const url = "/api/targets/fixture/project-chat";
+  process.env.FAKE_TRANSCRIPT = transcript(c.dataDir, "An answer.");
+  assert.equal((await c.app.request(url, { method: "POST", headers: json, body: JSON.stringify({ text: "Summarize the project." }) })).status, 202);
+  assert.equal((await c.app.request(`${url}/stop`, { method: "POST", headers: json, body: "{}" })).status, 202);
+  for (let i = 0; i < 200 && c.service.isActive("fixture", PROJECT_CHAT_KEY); i++) await new Promise((r) => setTimeout(r, 25));
+  assert.equal(c.service.isActive("fixture", PROJECT_CHAT_KEY), false);
+  const view = await (await c.app.request(url)).json() as any;
+  assert.equal(view.messages[1].error, "Stopped before the agent finished.");
+  assert.equal(view.live, null);
 });
 
 test("a proposal previews as a diff, applies as one commit with new issues, then reads as applied", async () => {

@@ -17,6 +17,7 @@ import { dirtyFiles, git } from "./git.ts";
 import type { LimitsBoard } from "./limits.ts";
 import { addUsage, type Usage } from "../core/usage.ts";
 import type { Reference } from "../core/portfolio.ts";
+import { PROJECT_CHAT_KEY } from "../core/chat-keys.ts";
 
 /** What a turn in progress has done so far, for the page. Lives in memory only. */
 export type ChatLive = { startedAt: string; activity: string[]; text: string };
@@ -59,6 +60,16 @@ ${ownerText}`;
 /** Intake drafts share the chat tables with issue chats, under this key instead of an issue path. */
 export const intakeKey = (draft: string) => `intake:${draft}`;
 export const isIntakeKey = (key: string) => key.startsWith("intake:");
+
+export function projectPrompt(ownerText: string): string {
+  return `You are answering the owner's questions about this repository.
+Read the relevant code, documentation or local Git history before answering. Be concise and point to the evidence, such as file paths or commits. If the answer is not in the repository or you are unsure, say so instead of guessing.
+This is a read-only conversation: never change files, create issues, run deployment or other side-effecting commands, push, access secrets, or send repository contents to other services.
+
+The owner asks:
+
+${ownerText}`;
+}
 
 /** A target grouped with the draft's own: what the agent needs to know to file issues there. */
 export type FilingTarget = { name: string; path: string; contract: TargetContract };
@@ -155,9 +166,9 @@ export class ChatService {
 
   stop(target: string, issue: string): boolean {
     const t = this.#live.get(key(target, issue));
-    if (!t?.proc) return false;
+    if (!t) return false;
     t.stopped = true;
-    t.proc.stop(2000);
+    t.proc?.stop(2000);
     return true;
   }
 
@@ -188,6 +199,15 @@ export class ChatService {
       hash: peers.length ? () => hashText(peersPrompt(peers)) : null,
       changedNote: `[The targets grouped with this repository have changed since your last reply; this replaces what you were told before.]\n${peersPrompt(peers)}`,
       readDirs: peers.map((p) => p.path),
+    });
+  }
+
+  /** One ongoing, read-only conversation about the project, independent of its backlog. */
+  sendProject(target: { name: string; path: string }, contract: TargetContract, text: string, images: PastedImage[] = []): SendResult {
+    return this.#begin(target, agentFor(contract.chatAgent), PROJECT_CHAT_KEY, text, images, {
+      first: projectPrompt,
+      hash: null,
+      changedNote: "",
     });
   }
 
@@ -265,6 +285,7 @@ export class ChatService {
     const proc = executor.start({ agent, cwd: target.path, prompt, sessionId, resume: !!existing, flags, attachments, session: "chat" });
     const parse = agent.parser(sessionId);
     turn.proc = proc;
+    if (turn.stopped) proc.stop(2000);
     const timer = setTimeout(() => {
       turn.stopped = true;
       proc.stop(2000);

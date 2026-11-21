@@ -260,6 +260,14 @@ folder (an epic), or of the whole backlog, without you starting each run.
 - A drain lives in the server's memory: restarting the factory ends it (the
   open run is closed as interrupted, as always).
 
+## Chat with a project
+
+Open **Chat** on a project to ask about its repository, documentation or
+local Git history. This conversation is separate from issue chats and uses the
+contract's `chatAgent`. Its transcript and agent session persist across server
+restarts. The agent uses the same read-only chat permissions described below;
+there is no issue proposal or Apply action in this conversation.
+
 ## Triage on the issue page
 
 - **Triage** sets an issue's status and/or adds a dated note, committed as one
