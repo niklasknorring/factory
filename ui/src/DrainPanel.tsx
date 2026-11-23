@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { agentUsageUnit, fmtUsage, post, type BacklogPlan, type DrainView } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
 import { linkTo, type Place } from "./nav.ts";
-import { PushWhenDone, usePushWhenDone } from "./PushWhenDone.tsx";
+import { PushWhenDone } from "./PushWhenDone.tsx";
 
 const ALL = "";
 
@@ -111,7 +111,6 @@ function LastDrain({ target, drain, go }: { target: string; drain: DrainView; go
 }
 
 function DrainForm({ target, plan, agent, pushable }: { target: string; plan: BacklogPlan; agent: string; pushable: boolean }) {
-  const [pushWhenDone] = usePushWhenDone();
   const usd = agentUsageUnit(agent) === "usd";
   const byPath = new Map(plan.issues.map((i) => [i.path, i]));
   // Features with something that can run now, in pick order; the first is the default.
@@ -144,7 +143,6 @@ function DrainForm({ target, plan, agent, pushable }: { target: string; plan: Ba
       maxPremiumRequests: usd ? null : limit(maxRequests),
       maxMinutes: limit(maxMinutes),
       stopOnEscalation,
-      ...(pushable ? { pushWhenDone } : {}),
     });
     setBusy(false);
     setErrors(r.state === "error" ? r.errors : []);
@@ -193,7 +191,7 @@ function DrainForm({ target, plan, agent, pushable }: { target: string; plan: Ba
         <input type="checkbox" checked={stopOnEscalation} onChange={(e) => setStopOnEscalation(e.target.checked)} />
         Stop when an issue escalates
       </label>
-      {pushable && <PushWhenDone what="what was built" />}
+      {pushable && <PushWhenDone target={target} />}
       <p className="drain-actions">
         <span className="run-button">
           <button type="submit" disabled={busy}>

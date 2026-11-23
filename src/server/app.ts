@@ -27,6 +27,7 @@ import { agentNames } from "../agents/registry.ts";
 import { planBacklog, readBacklog, type BacklogPlan, type PlannedIssue } from "../core/backlog.ts";
 import type { DrainOptions } from "../core/drain.ts";
 import type { Target } from "./config.ts";
+import { autoPushOn, setAutoPush } from "./auto-push.ts";
 import { readRailGroups, validateRailGroups, writeRailGroups, type RailGroup } from "./rail-groups.ts";
 import { PROJECT_CHAT_KEY } from "../core/chat-keys.ts";
 
@@ -402,7 +403,10 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
     const started = await runner.start({ target: b.target, contract: contract.contract, issue });
     if (!started.ok) return c.json({ errors: started.reasons, dirty: started.dirty, run: started.run }, 409);
-    if (body.pushWhenDone && contract.contract.push) void started.finished.then((run) => (run.status === "done" ? pushAfter(b.target.name) : undefined));
+    // An explicit flag in the request wins; otherwise the target's auto-push setting decides.
+    if ((body.pushWhenDone ?? autoPushOn(config.dataDir, b.target.name)) && contract.contract.push) {
+      void started.finished.then((run) => (run.status === "done" ? pushAfter(b.target.name) : undefined));
+    }
     return c.json({ run: started.run }, 201);
   });
 
@@ -424,7 +428,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (!started.ok) return c.json({ errors: started.reasons }, 409);
     // Only a drain where every run ended done counts as success; anything else leaves its commits for the owner to look at.
     const contract = loadContract(b.target.path);
-    if (body.pushWhenDone && contract.state === "valid" && contract.contract.push) {
+    if ((body.pushWhenDone ?? autoPushOn(config.dataDir, b.target.name)) && contract.state === "valid" && contract.contract.push) {
       void started.finished.then((d) => (d.runs.length > 0 && d.runs.every((r) => r.status === "done") ? pushAfter(b.target.name) : undefined));
     }
     return c.json({ drain: started.drain }, 201);
@@ -675,7 +679,11 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return { runRefused: ["the contract is invalid"] };
     const started = await runner.start({ target: b.target, contract: contract.contract, issue });
-    return started.ok ? { run: { id: started.run.id } } : { runRefused: started.reasons };
+    if (!started.ok) return { runRefused: started.reasons };
+    if (contract.contract.push && autoPushOn(config.dataDir, name)) {
+      void started.finished.then((run) => (run.status === "done" ? pushAfter(name) : undefined));
+    }
+    return { run: { id: started.run.id } };
   };
 
   /** The same across a filing's targets: the first run that starts, in the order the targets were filed. */
@@ -875,6 +883,20 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     const fetchError = c.req.query("fetch") && !pushing.has(t.target.name) ? await fetchRemote(t.target.path, t.contract.push, await effectiveBranch(t.target.path, t.contract)) : null;
     const state = await pushState(t.target.path, t.contract, fetchError);
     return c.json({ ...state, pushing: pushing.has(t.target.name), last: lastPush.get(t.target.name) ?? null } satisfies PushView);
+  });
+
+  // Whether runs and drains push by themselves when they end done. Off until the owner turns it on.
+  app.get("/api/targets/:name/push/auto", (c) => {
+    const t = pushTarget(c.req.param("name"));
+    return t.ok ? c.json({ on: autoPushOn(config.dataDir, t.target.name) }) : c.json({ errors: t.errors }, t.status);
+  });
+  app.put("/api/targets/:name/push/auto", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { on?: unknown } | null;
+    if (typeof body?.on !== "boolean") return c.json({ errors: ['send {"on": true} or {"on": false}'] }, 400);
+    const t = pushTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    setAutoPush(config.dataDir, t.target.name, body.on);
+    return c.json({ on: body.on });
   });
 
   app.post("/api/targets/:name/push/commit", async (c) => {

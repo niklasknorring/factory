@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { load, post, type Load, type PushView } from "./api.ts";
 import { Lamp } from "./Lamp.tsx";
+import { PushWhenDone } from "./PushWhenDone.tsx";
 import { Problem } from "./Problem.tsx";
 import type { PushResult } from "../../src/driver/push.ts";
 
@@ -49,6 +50,7 @@ export function PushPage({ target, signal, canPush }: { target: string; signal: 
           {checking ? "Checking…" : "Check the remote again"}
         </button>
       </p>
+      <PushWhenDone target={target} />
       {v.fetchError && (
         <p className="run-error">
           The remote couldn't be reached, so this is as of the last check: {v.fetchError}

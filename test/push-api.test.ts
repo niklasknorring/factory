@@ -173,15 +173,20 @@ function withRunner(outcome: "done" | "failed") {
   });
   const trace = new TraceStore(mkdtempSync(join(tmpdir(), "factory-api-")));
   const runner = new RealRunner({ trace, verify, stopGraceMs: 300, executor: localExecutor([process.execPath, join(FIX, "fake-claude.mjs")]) });
-  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: "/unused", targets: [{ name: "t", path: t.path }] }, { runner, trace });
-  const run = async (body: object) => {
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: mkdtempSync(join(tmpdir(), "factory-data-")), targets: [{ name: "t", path: t.path }] }, { runner, trace });
+  const run = async (body: object, expectPush = false) => {
     const r = await app.request("/api/targets/t/runs", { method: "POST", headers: json, body: JSON.stringify({ issue: ".scratch/beta/issues/01-first.md", ...body }) });
     const { run } = (await r.json()) as any;
     assert.equal(r.status, 201);
     for (let i = 0; i < 200 && trace.getRun(run.id)!.status === "running"; i++) await sleep(20);
-    // The push follows the run; wait until the target is free again.
-    for (let i = 0; i < 100 && ((await (await t.app.request("/api/targets/t/push")).json()) as any).pushing; i++) await sleep(20);
-    await sleep(100);
+    // The push follows the run, after a few git calls: when one is expected wait for its result;
+    // otherwise give it time to (wrongly) start, then wait until the target is free again.
+    const view = async () => (await (await t.app.request("/api/targets/t/push")).json()) as any;
+    if (expectPush) for (let i = 0; i < 250 && ((await view()).last === null || (await view()).pushing); i++) await sleep(20);
+    else {
+      await sleep(400);
+      for (let i = 0; i < 200 && (await view()).pushing; i++) await sleep(20);
+    }
     return trace.getRun(run.id)!.status;
   };
   return { ...t, run, pushApp: app };
@@ -190,7 +195,7 @@ function withRunner(outcome: "done" | "failed") {
 test("push when done: a successful run pushes the target's commits", async () => {
   const t = withRunner("done");
   t.commitHere("a.txt", "a");
-  assert.equal(await t.run({ pushWhenDone: true }), "done");
+  assert.equal(await t.run({ pushWhenDone: true }, true), "done");
   assert.equal(t.remoteLog()[0], "add a.txt");
 });
 
@@ -213,4 +218,36 @@ test("push when done must be a boolean", async () => {
   const t = withRunner("done");
   const r = await t.pushApp.request("/api/targets/t/runs", { method: "POST", headers: json, body: JSON.stringify({ issue: ".scratch/beta/issues/01-first.md", pushWhenDone: "yes" }) });
   assert.equal(r.status, 400);
+});
+
+const setAuto = (t: { pushApp: { request: Function } }, on: unknown) =>
+  t.pushApp.request("/api/targets/t/push/auto", { method: "PUT", headers: json, body: JSON.stringify({ on }) });
+
+test("auto-push setting: off until switched on, then every run pushes without a request flag", async () => {
+  const t = withRunner("done");
+  assert.deepEqual(await (await t.pushApp.request("/api/targets/t/push/auto")).json(), { on: false });
+  t.commitHere("a.txt", "a");
+  assert.equal(await t.run({}), "done");
+  assert.notEqual(t.remoteLog()[0], "add a.txt");
+
+  assert.equal((await setAuto(t, true)).status, 200);
+  assert.deepEqual(await (await t.pushApp.request("/api/targets/t/push/auto")).json(), { on: true });
+  assert.equal(await t.run({}, true), "done");
+  assert.equal(t.remoteLog()[0], "add a.txt");
+});
+
+test("auto-push setting: an explicit pushWhenDone:false still wins for that run", async () => {
+  const t = withRunner("done");
+  await setAuto(t, true);
+  t.commitHere("a.txt", "a");
+  assert.equal(await t.run({ pushWhenDone: false }), "done");
+  assert.notEqual(t.remoteLog()[0], "add a.txt");
+});
+
+test("auto-push setting: must be a boolean, and only for targets that can push", async () => {
+  const t = withRunner("done");
+  assert.equal((await setAuto(t, "yes")).status, 400);
+  const plain = setup({ push: false });
+  const r = await plain.app.request("/api/targets/t/push/auto", { method: "PUT", headers: json, body: JSON.stringify({ on: true }) });
+  assert.equal(r.status, 404);
 });

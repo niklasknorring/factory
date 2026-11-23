@@ -1,41 +1,41 @@
-import { useSyncExternalStore } from "react";
+import { useEffect, useState } from "react";
+import { load } from "./api.ts";
 
-const KEY = "factory.pushWhenDone";
-const listeners = new Set<() => void>();
+/**
+ * Only for targets whose contract has `push`. The choice lives on the server, per target, so every way of
+ * starting a run (Run button, drain, "file and run") honours it, and it survives reloads and other browsers.
+ */
+export function PushWhenDone({ target }: { target: string }) {
+  const url = `/api/targets/${encodeURIComponent(target)}/push/auto`;
+  const [on, setOn] = useState<boolean | null>(null);
+  const [error, setError] = useState<string | null>(null);
 
-// On unless the owner switched it off; shared by every run button on the page and remembered across reloads.
-function read(): boolean {
-  try {
-    return localStorage.getItem(KEY) !== "0";
-  } catch {
-    return true;
-  }
-}
+  useEffect(() => {
+    setOn(null);
+    load<{ on: boolean }>(url).then((r) => {
+      if (r.state === "ready") setOn(r.data.on);
+      else if (r.state === "error") setError(r.errors.join(" "));
+    });
+  }, [url]);
 
-function write(on: boolean) {
-  try {
-    localStorage.setItem(KEY, on ? "1" : "0");
-  } catch {
-    // Not remembered; the change still applies to this page below.
-  }
-  listeners.forEach((l) => l());
-}
+  const change = async (next: boolean) => {
+    setError(null);
+    const before = on;
+    setOn(next);
+    try {
+      const res = await fetch(url, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ on: next }) });
+      if (!res.ok) throw new Error(`The server answered ${res.status}.`);
+    } catch (e) {
+      setOn(before);
+      setError((e as Error).message);
+    }
+  };
 
-export function usePushWhenDone(): [boolean, (on: boolean) => void] {
-  const on = useSyncExternalStore(
-    (l) => (listeners.add(l), () => void listeners.delete(l)),
-    read,
-  );
-  return [on, write];
-}
-
-/** Only for targets whose contract has `push`: after a successful run, push it to the remote. */
-export function PushWhenDone({ what }: { what: string }) {
-  const [on, set] = usePushWhenDone();
   return (
     <label className="drain-check push-when-done">
-      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} />
-      Push {what} when done
+      <input type="checkbox" checked={on === true} disabled={on === null} onChange={(e) => change(e.target.checked)} />
+      Push automatically when a run ends done
+      {error && <span className="run-error"> {error}</span>}
     </label>
   );
 }
