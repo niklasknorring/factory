@@ -18,6 +18,7 @@ import type { LimitsBoard } from "./limits.ts";
 import { addUsage, type Usage } from "../core/usage.ts";
 import type { Reference } from "../core/portfolio.ts";
 import { PROJECT_CHAT_KEY } from "../core/chat-keys.ts";
+import { skillInstruction, withSkillMark, type SkillRef } from "../core/skills.ts";
 
 /** What a turn in progress has done so far, for the page. Lives in memory only. */
 export type ChatLive = { startedAt: string; activity: string[]; text: string };
@@ -173,10 +174,10 @@ export class ChatService {
   }
 
   /** Start a turn. Returns once it has started; the reply arrives through the store and the bus. */
-  send(target: { name: string; path: string }, contract: TargetContract, issue: string, text: string, images: PastedImage[] = []): SendResult {
+  send(target: { name: string; path: string }, contract: TargetContract, issue: string, text: string, images: PastedImage[] = [], skill: SkillRef | null = null): SendResult {
     const file = join(target.path, issue);
     if (!existsSync(file)) return { ok: false, error: `${issue} does not exist` };
-    return this.#begin(target, agentFor(contract.chatAgent), issue, text, images, {
+    return this.#begin(target, agentFor(contract.chatAgent), issue, text, images, skill, {
       first: (t) => firstPrompt(issue, contract, t),
       hash: () => hashText(readFileSync(file, "utf8")),
       changedNote: `[${issue} changed since your last reply (the owner may have applied a proposal). Re-read it before proposing.]`,
@@ -192,8 +193,9 @@ export class ChatService {
     text: string,
     images: PastedImage[] = [],
     peers: Peer[] = [],
+    skill: SkillRef | null = null,
   ): SendResult {
-    return this.#begin(target, agentFor(contract.chatAgent), intakeKey(draft), text, images, {
+    return this.#begin(target, agentFor(contract.chatAgent), intakeKey(draft), text, images, skill, {
       first: (t) => intakePrompt(contract, issues, t, peers),
       // A draft started before its target was grouped (or the group changed) hears about it on its next turn.
       hash: peers.length ? () => hashText(peersPrompt(peers)) : null,
@@ -203,8 +205,8 @@ export class ChatService {
   }
 
   /** One ongoing, read-only conversation about the project, independent of its backlog. */
-  sendProject(target: { name: string; path: string }, contract: TargetContract, text: string, images: PastedImage[] = []): SendResult {
-    return this.#begin(target, agentFor(contract.chatAgent), PROJECT_CHAT_KEY, text, images, {
+  sendProject(target: { name: string; path: string }, contract: TargetContract, text: string, images: PastedImage[] = [], skill: SkillRef | null = null): SendResult {
+    return this.#begin(target, agentFor(contract.chatAgent), PROJECT_CHAT_KEY, text, images, skill, {
       first: projectPrompt,
       hash: null,
       changedNote: "",
@@ -226,6 +228,7 @@ export class ChatService {
     chatKey: string,
     text: string,
     images: PastedImage[],
+    skill: SkillRef | null,
     prompts: ChatPrompts,
   ): SendResult {
     const k = key(target.name, chatKey);
@@ -242,10 +245,11 @@ export class ChatService {
       mkdirSync(imagesDir!, { recursive: true });
       images.forEach((i, n) => writeFileSync(join(imagesDir!, names[n]!), i.data));
     }
-    store.add({ target: target.name, issue: chatKey, role: "owner", text, images: names, issueHash: null, usage: null, error: null, warning: null });
+    // The owner sees "/skill-folder text"; the agent gets the same plus where to read the skill.
+    store.add({ target: target.name, issue: chatKey, role: "owner", text: withSkillMark(skill, text), images: names, issueHash: null, usage: null, error: null, warning: null });
     this.#changed(target.name, chatKey);
     const paths = names.map((n) => join(imagesDir!, n));
-    void this.#turn(target, agent, chatKey, withImages(text, paths), paths, prompts, turn).finally(() => {
+    void this.#turn(target, agent, chatKey, withImages(skill ? `${skillInstruction(skill)}\n\n${text}`.trim() : text, paths), paths, prompts, turn).finally(() => {
       this.#live.delete(k);
       this.#changed(target.name, chatKey);
     });

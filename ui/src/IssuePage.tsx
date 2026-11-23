@@ -163,6 +163,7 @@ export function IssuePage({
           label={issue.path.split("/").pop()!}
           signal={chatSignal}
           canApply={canRun}
+          skillsFor={target}
         />
       </aside>
       <div className="issue-body">

@@ -21,6 +21,7 @@ import { NewIssuePage } from "./NewIssuePage.tsx";
 import { PushPage } from "./PushPage.tsx";
 import { BranchBar } from "./BranchBar.tsx";
 import { Chat } from "./Chat.tsx";
+import { SkillsPage } from "./SkillsPage.tsx";
 import type { PushView } from "./api.ts";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -365,6 +366,9 @@ export function TargetArea({
             <a {...linkTo(at("project-chat"), go)} aria-current={place.view === "project-chat" && !place.issue ? "page" : undefined}>
               Chat
             </a>
+            <a {...linkTo(at("skills"), go)} aria-current={place.view === "skills" && !place.issue ? "page" : undefined}>
+              Skills
+            </a>
             {target.pushable && (
               <a {...linkTo(at("push"), go)} aria-current={place.view === "push" && !place.issue ? "page" : undefined}>
                 Push{toPush !== null && <span className="tab-count">{toPush}</span>}
@@ -397,6 +401,7 @@ export function TargetArea({
             title={`Chat with ${target.name}`}
             intro="Ask about this project, its code or Git history. The agent reads the repository and does not change it."
             placeholder="Ask a question about this project"
+            skillsFor={target.name}
           />
         </div>
       ) : plan.state === "loading" ? (
@@ -417,6 +422,8 @@ export function TargetArea({
           runSignal={runSignal}
           chatSignal={chatSignal}
         />
+      ) : place.view === "skills" ? (
+        <SkillsPage target={target.name} canInstall={canRun} />
       ) : place.view === "push" ? (
         <PushPage target={target.name} signal={version + runSignal} canPush={canRun} />
       ) : place.view === "new" ? (

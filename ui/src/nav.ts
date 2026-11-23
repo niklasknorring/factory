@@ -1,13 +1,13 @@
 import { useEffect, useState } from "react";
 
 /** Where the UI is. Lives in the URL so reloads, links and the back button all work. */
-export type View = "board" | "queue" | "inbox" | "runs" | "new" | "push" | "bootstrap" | "project-chat";
+export type View = "board" | "queue" | "inbox" | "runs" | "new" | "push" | "skills" | "bootstrap" | "project-chat";
 export type Place = { target: string | null; view: View; issue: string | null; run?: string | null; draft?: string | null; /** The new-project job being watched. */ job?: string | null };
 
 function read(): Place {
   const q = new URLSearchParams(location.search);
   const v = q.get("view");
-  const view = v === "queue" || v === "inbox" || v === "runs" || v === "new" || v === "push" || v === "bootstrap" || v === "project-chat" ? v : "board";
+  const view = v === "queue" || v === "inbox" || v === "runs" || v === "new" || v === "push" || v === "skills" || v === "bootstrap" || v === "project-chat" ? v : "board";
   return { target: q.get("target"), view, issue: q.get("issue"), run: q.get("run"), draft: q.get("draft"), job: q.get("job") };
 }
 

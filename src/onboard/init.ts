@@ -2,12 +2,11 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { CONTRACT_FILE, parseContract } from "../core/contract.ts";
+import { BUNDLED_SKILLS } from "../core/skills.ts";
 import type { Facts } from "./detect.ts";
 
 const TEMPLATES = join(import.meta.dirname, "templates");
 const FACTORY_SKILLS = join(import.meta.dirname, "../../.agents/skills");
-/** Skills every target gets: the issue loop leans on `tdd`, intake and triage on the rest. */
-const BUNDLED_SKILLS = ["tdd", "to-issues", "triage", "diagnose", "grill-me"];
 /** Used when the repo has no gate yet; the first backlog issue creates it. */
 export const DEFAULT_GATE = "npm run gate";
 

@@ -118,6 +118,7 @@ export function NewIssuePage({
           placeholder="What's wrong, or what should change?"
           features={data?.features}
           target={target}
+          skillsFor={target}
           peerFeatures={data ? Object.fromEntries(data.peers.map((p) => [p.name, p.features])) : undefined}
           onStarted={(d) => go(at(d), "replace")}
           onApplied={afterCreate}

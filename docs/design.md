@@ -49,3 +49,10 @@ column, so every block lines up.
 
 Sentence case, plain verbs, say what happens. Errors say what is wrong and
 how to fix it.
+
+## Skills tab and the chat skill picker
+
+Skills the owner added sit first, on raised cards; built-in ones follow, quieter. Installing is two
+steps (look up a GitHub link, then pick and install) and says plainly that skills carry instructions and
+scripts. In a chat, a "Use a skill" select under the message box applies to the next message only; the
+transcript shows it as `/folder text`.

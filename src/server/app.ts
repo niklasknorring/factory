@@ -30,6 +30,8 @@ import type { Target } from "./config.ts";
 import { autoPushOn, setAutoPush } from "./auto-push.ts";
 import { readRailGroups, validateRailGroups, writeRailGroups, type RailGroup } from "./rail-groups.ts";
 import { PROJECT_CHAT_KEY } from "../core/chat-keys.ts";
+import { type SkillRef } from "../core/skills.ts";
+import { listSkills, skillRefOf, SkillInstaller, type Inspected, type SkillView } from "../driver/skills.ts";
 
 export type ContractView = { state: "valid" } | { state: "missing" } | { state: "invalid"; errors: string[] };
 
@@ -75,8 +77,16 @@ export type AppDeps = {
   limits?: LimitsBoard;
   /** Starts new projects from nothing. Without it the bootstrap routes answer 404. */
   bootstrap?: BootstrapService;
+  /** Fetches skills from GitHub for the Skills tab; tests pass one with a fake download. */
+  skills?: SkillInstaller;
   today?: () => string;
 };
+
+/** The Skills tab: what the target's agents can use now. */
+export type SkillsView = { skills: SkillView[] };
+/** A skill repo looked up, and what is already in the target. */
+export type SkillLookup = Inspected;
+export type SkillInstalled = { commit: string; installed: string[]; skills: SkillView[] };
 
 /** The New project page: what the form offers, and the jobs so far, newest first. */
 export type BootstrapPage = { info: BootstrapInfo; jobs: BootstrapView[] };
@@ -144,14 +154,16 @@ function branchesText(c: { branch: string; workBranches?: string[] }): string {
 }
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, bootstrap, today = isoToday }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, bootstrap, skills = new SkillInstaller(), today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
   // A push owns the working tree while it fetches, rebases and gates; nothing else may write then.
   const pushing = new Set<string>();
   const lastPush = new Map<string, PushResult>();
-  const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name) || !!drainer?.isActive(name);
+  // A skill install writes and commits in the tree for a moment; nothing else may then.
+  const installing = new Set<string>();
+  const busy = (name: string): boolean => !!runner?.isActive(name) || pushing.has(name) || installing.has(name) || !!drainer?.isActive(name);
 
   // Fetch, rebase, gate, push, with the target marked busy meanwhile. Shared by the Push tab and push-when-done.
   const runPush = async (name: string, path: string, contract: Parameters<typeof pushBranch>[1]): Promise<PushResult> => {
@@ -398,6 +410,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (!issue) return c.json({ errors: [`"${body.issue}" is not an issue in ${b.target.name}'s backlog`] }, 404);
     if (issue.pick.state !== "pickable") return c.json({ errors: [`${issue.path} can't run now (${issue.pick.state})`] }, 409);
     if (pushing.has(b.target.name)) return c.json({ errors: ["a push is in progress on this target; run when it is over"] }, 409);
+    if (installing.has(b.target.name)) return c.json({ errors: ["a skill is being installed on this target; run in a moment"] }, 409);
     if (drainer?.isActive(b.target.name)) return c.json({ errors: ["a drain is running on this target; pause it first"] }, 409);
     const contract = loadContract(b.target.path);
     if (contract.state !== "valid") return c.json({ errors: ["the contract changed and is no longer valid"] }, 409);
@@ -539,13 +552,21 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   });
 
   /** A chat message from the owner: text, pasted images, or both. `error` is unset when the shape itself is wrong. */
-  const messageOf = (body: { text?: unknown; images?: unknown } | null) => {
+  const messageOf = (body: { text?: unknown; images?: unknown; skill?: unknown } | null) => {
     if (body?.text !== undefined && typeof body.text !== "string") return { ok: false as const };
+    if (body?.skill !== undefined && body.skill !== null && typeof body.skill !== "string") return { ok: false as const, error: '"skill" must be a skill folder name' };
     const parsed = parseImages(body?.images);
     if (!parsed.ok) return { ok: false as const, error: parsed.error };
     const text = ((body?.text as string | undefined) ?? "").trim();
     if (!text && !parsed.images.length) return { ok: false as const };
-    return { ok: true as const, text, images: parsed.images };
+    return { ok: true as const, text, images: parsed.images, skill: (body?.skill as string | null | undefined) || null };
+  };
+
+  /** The skill the owner picked for a message, if the target really has it. */
+  const pickSkill = (targetPath: string, dir: string | null): { ok: true; skill: SkillRef | null } | { ok: false; error: string } => {
+    if (!dir) return { ok: true, skill: null };
+    const found = listSkills(targetPath).find((s) => s.dir === dir && s.origin !== "loop");
+    return found ? { ok: true, skill: skillRefOf(found) } : { ok: false, error: `this project has no skill "${dir}"` };
   };
 
   // Images pasted into chats. Names are random ids, so a name is the only way to one.
@@ -575,12 +596,14 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   });
 
   app.post("/api/targets/:name/project-chat", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { text?: unknown; images?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { text?: unknown; images?: unknown; skill?: unknown } | null;
     const said = messageOf(body);
     if (!said.ok) return c.json({ errors: [said.error ?? 'send {"text": "<message>", "images": ["<data URL>"]}'] }, 400);
     const t = projectChatTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    const result = t.chat.service.sendProject(t.target, t.contract, said.text, said.images);
+    const skill = pickSkill(t.target.path, said.skill);
+    if (!skill.ok) return c.json({ errors: [skill.error] }, 400);
+    const result = t.chat.service.sendProject(t.target, t.contract, said.text, said.images, skill.skill);
     return result.ok ? c.json({ sent: true }, 202) : c.json({ errors: [result.error] }, 409);
   });
 
@@ -588,6 +611,49 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     const t = projectChatTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
     return t.chat.service.stop(t.target.name, PROJECT_CHAT_KEY) ? c.json({ stopping: true }, 202) : c.json({ errors: ["the agent is not answering"] }, 409);
+  });
+
+  // Skills: what a target's agents can use, and installing more from GitHub without a CLI.
+  const skillsTarget = (name: string) => {
+    const target = config.targets.find((t) => t.name === name);
+    if (!target) return { ok: false as const, status: 404 as const, errors: [`no target named "${name}"`] };
+    if (!existsSync(target.path)) return { ok: false as const, status: 409 as const, errors: [`folder not found: ${target.path}`] };
+    return { ok: true as const, target };
+  };
+
+  app.get("/api/targets/:name/skills", (c) => {
+    const t = skillsTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    return c.json({ skills: listSkills(t.target.path) } satisfies SkillsView);
+  });
+
+  // Fetches the repo and says which skills are in it. Nothing is written to the target yet.
+  app.post("/api/targets/:name/skills/lookup", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { url?: unknown } | null;
+    if (typeof body?.url !== "string") return c.json({ errors: ['send {"url": "<GitHub link>"}'] }, 400);
+    const t = skillsTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const r = await skills.inspect(t.target.path, body.url);
+    return r.ok ? c.json(r.inspected satisfies SkillLookup) : c.json({ errors: [r.error] }, 422);
+  });
+
+  app.post("/api/targets/:name/skills/install", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as { stage?: unknown; skills?: unknown; replace?: unknown } | null;
+    if (typeof body?.stage !== "string" || !Array.isArray(body.skills) || !body.skills.every((d) => typeof d === "string")) {
+      return c.json({ errors: ['send {"stage": "<lookup id>", "skills": ["<folder>"], "replace": false}'] }, 400);
+    }
+    const t = skillsTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    if (!existsSync(join(t.target.path, ".git"))) return c.json({ errors: ["the target is not a git repository, so the skill can't be committed"] }, 409);
+    if (busy(t.target.name)) return c.json({ errors: ["a run, drain or push is active on this target; install when it is over"] }, 409);
+    installing.add(t.target.name);
+    try {
+      const r = await skills.install(t.target.path, body.stage, body.skills as string[], body.replace === true);
+      if (!r.ok) return c.json({ errors: [r.error] }, 409);
+      return c.json({ commit: r.commit, installed: r.installed, skills: listSkills(t.target.path) } satisfies SkillInstalled);
+    } finally {
+      installing.delete(t.target.name);
+    }
   });
 
   // Triage chat: one kept agent session per issue. The agent reads; Apply writes.
@@ -620,12 +686,14 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   });
 
   app.post("/api/targets/:name/chat", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; text?: unknown; images?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { issue?: unknown; text?: unknown; images?: unknown; skill?: unknown } | null;
     const said = messageOf(body);
     if (!said.ok) return c.json({ errors: [said.error ?? 'send {"issue": "<path>", "text": "<message>", "images": ["<data URL>"]}'] }, 400);
     const t = chatTarget(c.req.param("name"), body!.issue);
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
-    const r = t.chat.service.send(t.target, t.contract, t.issue, said.text, said.images);
+    const skill = pickSkill(t.target.path, said.skill);
+    if (!skill.ok) return c.json({ errors: [skill.error] }, 400);
+    const r = t.chat.service.send(t.target, t.contract, t.issue, said.text, said.images, skill.skill);
     return r.ok ? c.json({ sent: true }, 202) : c.json({ errors: [r.error] }, 409);
   });
 
@@ -753,14 +821,16 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   });
 
   app.post("/api/targets/:name/intake", async (c) => {
-    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; text?: unknown; images?: unknown } | null;
+    const body = (await c.req.json().catch(() => null)) as { draft?: unknown; text?: unknown; images?: unknown; skill?: unknown } | null;
     const said = messageOf(body);
     if (!said.ok) return c.json({ errors: [said.error ?? 'send {"text": "<message>", "images": ["<data URL>"], "draft": "<id, after the first>"}'] }, 400);
     const t = intakeTarget(c.req.param("name"));
     if (!t.ok) return c.json({ errors: t.errors }, t.status);
     const draft = body!.draft === undefined ? randomUUID() : draftOf(body!.draft);
     if (!draft) return c.json({ errors: ["that is not a draft id"] }, 400);
-    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, said.text, said.images, t.peers);
+    const skill = pickSkill(t.target.path, said.skill);
+    if (!skill.ok) return c.json({ errors: [skill.error] }, 400);
+    const r = t.chat.service.sendIntake(t.target, t.contract, t.plan.issues, draft, said.text, said.images, t.peers, skill.skill);
     return r.ok ? c.json({ draft }, 202) : c.json({ errors: [r.error] }, 409);
   });
 

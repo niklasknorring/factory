@@ -9,6 +9,8 @@ import {
   type ChatView,
   type CreatedView,
   type Load,
+  type SkillView,
+  type SkillsView,
 } from "./api.ts";
 import { foldDiff, type DiffLine } from "../../src/core/line-diff.ts";
 import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/core/chat-images.ts";
@@ -40,6 +42,7 @@ export function Chat({
   onStarted,
   onApplied,
   loadWithoutParams = false,
+  skillsFor,
 }: {
   api: ChatApi;
   signal: number;
@@ -58,6 +61,8 @@ export function Chat({
   onApplied?: (r: Applied) => void;
   /** Project chats have no identifying query parameters but already have a transcript. */
   loadWithoutParams?: boolean;
+  /** The target whose skills the owner can pick from for a message. Without it there is no picker. */
+  skillsFor?: string;
 }) {
   const [view, setView] = useState<Load<ChatView>>({ state: "loading" });
   // Bumped by our own actions, so the page doesn't depend on the live stream alone.
@@ -69,6 +74,9 @@ export function Chat({
   const [sending, setSending] = useState<{ busy?: boolean; error?: string }>(
     {},
   );
+  // The skill for the next message only; it is shown in the transcript as "/folder text".
+  const [skills, setSkills] = useState<SkillView[]>([]);
+  const [skill, setSkill] = useState("");
   const log = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const { base, params } = api;
@@ -83,6 +91,18 @@ export function Chat({
     setImageError(null);
     setSending({});
   }, [base, query]);
+
+  useEffect(() => {
+    setSkill("");
+    if (!skillsFor) return;
+    let live = true;
+    load<SkillsView>(`/api/targets/${encodeURIComponent(skillsFor)}/skills`).then((v) => {
+      if (live) setSkills(v.state === "ready" ? v.data.skills.filter((s) => s.origin !== "loop") : []);
+    });
+    return () => {
+      live = false;
+    };
+  }, [skillsFor, signal]);
 
   useEffect(() => {
     if (unstarted) return;
@@ -139,9 +159,10 @@ export function Chat({
     if (!canSend) return;
     setSending({ busy: true });
     atBottom.current = true;
-    const r = await post<{ draft?: string }>(base, { ...params, text: draft, ...(images.length ? { images } : {}) });
+    const r = await post<{ draft?: string }>(base, { ...params, text: draft, ...(images.length ? { images } : {}), ...(skill ? { skill } : {}) });
     if (r.state === "ready") {
       setDraft("");
+      setSkill("");
       setImages([]);
       setImageError(null);
       setSending({});
@@ -232,6 +253,29 @@ export function Chat({
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) void send();
           }}
         />
+        {skills.length > 0 && (
+          <div className="chat-skill">
+            <label htmlFor="chat-skill">Use a skill</label>
+            <select id="chat-skill" value={skill} onChange={(e) => setSkill(e.target.value)}>
+              <option value="">None</option>
+              {(["added", "bundled"] as const).map((origin) => {
+                const group = skills.filter((s) => s.origin === origin);
+                return group.length === 0 ? null : (
+                  <optgroup key={origin} label={origin === "added" ? "Added to this project" : "Built in"}>
+                    {group.map((s) => (
+                      <option key={s.dir} value={s.dir}>
+                        {s.name === s.dir ? s.dir : `${s.dir} (${s.name})`}
+                      </option>
+                    ))}
+                  </optgroup>
+                );
+              })}
+            </select>
+            <span className="hint">
+              {skills.find((s) => s.dir === skill)?.description || "The agent reads the skill first and follows it for this message."}
+            </span>
+          </div>
+        )}
         {images.length > 0 && (
           <ul className="chat-attachments" aria-label="Images to send">
             {images.map((url, n) => (

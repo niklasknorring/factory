@@ -2771,3 +2771,174 @@ kbd {
 .jobs {
   margin-top: calc(var(--space) * 4);
 }
+
+/* Skills tab. Added skills are the ones the owner went looking for, so they sit first and carry the raised card; built-in ones are quieter. */
+.skills {
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  max-width: 46rem;
+  align-content: start;
+}
+
+.skills > .issue-title,
+.skills .section-title {
+  margin-bottom: 0;
+}
+
+.skills-lede {
+  max-width: 60ch;
+}
+
+.skill-install {
+  display: grid;
+  gap: var(--space);
+  padding: calc(var(--space) * 1.5);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--lift);
+}
+
+.skill-install form {
+  display: grid;
+  gap: 4px;
+}
+
+.skill-install label[for="skill-url"] {
+  font-weight: 600;
+}
+
+.skill-url-row {
+  display: flex;
+  gap: var(--space);
+}
+
+.skill-url-row input,
+.chat-skill select {
+  padding: 4px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+}
+
+.skill-url-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.skill-list {
+  display: grid;
+  gap: var(--space);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.skill {
+  display: grid;
+  gap: 2px;
+  padding: var(--space) calc(var(--space) * 1.5);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--panel);
+}
+
+.skill-added,
+.skill-candidate {
+  background: var(--raised);
+  box-shadow: var(--lift);
+}
+
+.skill p {
+  margin: 0;
+}
+
+.skill-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px calc(var(--space) * 1.5);
+}
+
+.skill-alias {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.skill-tag {
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.skill-desc {
+  max-width: 70ch;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.skill-candidate label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space);
+}
+
+.skill-found {
+  display: grid;
+  gap: var(--space);
+  padding-top: var(--space);
+  border-top: 1px solid var(--rule);
+}
+
+.skill-found-head {
+  margin: 0;
+  font-weight: 600;
+}
+
+.skill-warning {
+  max-width: 60ch;
+}
+
+.skill-done {
+  display: flex;
+  align-items: center;
+  gap: var(--space);
+  margin: 0;
+}
+
+/* Chat: the skill for the next message. */
+.chat-skill {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px var(--space);
+  font-size: var(--step--1);
+}
+
+.chat-skill label {
+  font-weight: 600;
+}
+
+.chat-skill select {
+  max-width: 100%;
+}
+
+.chat-skill .hint {
+  flex-basis: 100%;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+@media (max-width: 40rem) {
+  .skill-url-row {
+    flex-direction: column;
+  }
+}

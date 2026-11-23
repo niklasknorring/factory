@@ -49,6 +49,9 @@ Local config: copy `factory.example.json` to `factory.json` (gitignored).
   scaffolds and proves the starter, an agent runs the `bootstrap` + `onboard` skills, code
   verifies. A skill that the agent must read is inlined into its prompt, since the new
   folder can't see the factory's `.agents/skills`.
+- `src/driver/skills.ts` — the Skills tab: lists a target's `.claude/skills`, and installs skills from a
+  GitHub link (lookup, then install; copies the picked folders and commits only them). Chats can pick a
+  skill per message (`skill` in the chat POST bodies; `src/core/skills.ts`).
 - `ui/` — Vite + React UI.
 - `test/` — `*.test.ts`, `node:test` + `node:assert/strict`. Test through
   module interfaces with real-shaped input; no real model calls.
