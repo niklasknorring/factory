@@ -86,6 +86,25 @@ export const CHAT_FLAGS = [
  */
 export const denyEdits = (dir: string): string[] => [`Edit(//${dir.replace(/^\/+/, "")}/**)`];
 
+// No node: imports here: the UI bundles this file. A path from a file: URL, so spaces are decoded.
+const SKILL_HOOK = decodeURIComponent(new URL("./claude-skill-hook.mjs", import.meta.url).pathname);
+const HOOKED_TOOLS = ["Edit", "Write", "MultiEdit"];
+
+/**
+ * `--settings` that lets an allowed Edit/Write reach `.claude/skills|commands|agents` in the target.
+ * Claude Code protects `.claude/` with a safety check that allow rules and permission modes can't
+ * clear in a headless run (verified Nov 2026): the run is denied with "you haven't granted it yet"
+ * however many times the owner allows Edit. Only a PermissionRequest hook can answer it, so the
+ * hook answers for the tools the contract already allows, on those folders only.
+ */
+export function skillEditSettings(allowedTools: string[] | undefined): string[] {
+  const tools = HOOKED_TOOLS.filter((t) => allowedTools?.includes(t));
+  if (!tools.length) return [];
+  const command = [process.execPath, SKILL_HOOK, ...tools].map((a) => JSON.stringify(a)).join(" ");
+  const hooks = { PermissionRequest: [{ matcher: tools.join("|"), hooks: [{ type: "command", command }] }] };
+  return ["--settings", JSON.stringify({ hooks })];
+}
+
 /** Claude Code (`claude -p`), the factory's first agent. */
 export const claudeAdapter: AgentAdapter = {
   name: "claude",
@@ -108,6 +127,7 @@ export const claudeAdapter: AgentAdapter = {
     const deny = [...(loop.disallowedTools ?? []), ...(reference ? denyEdits(reference.dir) : [])];
     if (deny.length) f.push("--disallowedTools", ...deny);
     if (loop.settingSources?.length) f.push("--setting-sources", loop.settingSources.join(","));
+    f.push(...skillEditSettings(loop.allowedTools));
     if (loop.model) f.push("--model", loop.model);
     if (loop.effort) f.push("--effort", loop.effort);
     if (reference) f.push("--add-dir", reference.dir, "--append-system-prompt", reference.note);
