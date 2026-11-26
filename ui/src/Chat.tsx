@@ -13,7 +13,7 @@ import {
   type SkillsView,
 } from "./api.ts";
 import { foldDiff, type DiffLine } from "../../src/core/line-diff.ts";
-import { IMAGE_TYPES, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/core/chat-images.ts";
+import { attachmentLabel, IMAGE_TYPES, imageType, MAX_FILE_BYTES, MAX_IMAGE_BYTES, MAX_IMAGES } from "../../src/core/chat-images.ts";
 import { Lamp } from "./Lamp.tsx";
 import { Problem } from "./Problem.tsx";
 
@@ -68,8 +68,8 @@ export function Chat({
   // Bumped by our own actions, so the page doesn't depend on the live stream alone.
   const [tick, setTick] = useState(0);
   const [draft, setDraft] = useState("");
-  // Pasted or dropped images, as data URLs, until the message is sent.
-  const [images, setImages] = useState<string[]>([]);
+  // Pasted or dropped screenshots and files, as data URLs, until the message is sent.
+  const [images, setImages] = useState<{ url: string; name: string; picture: boolean }[]>([]);
   const [imageError, setImageError] = useState<string | null>(null);
   const [sending, setSending] = useState<{ busy?: boolean; error?: string }>(
     {},
@@ -137,17 +137,19 @@ export function Chat({
   }, [answering]);
 
   const attach = async (files: File[]) => {
-    const pictures = files.filter((f) => f.type.startsWith("image/"));
-    if (!pictures.length) return false;
+    if (!files.length) return false;
     const problems: string[] = [];
-    const urls: string[] = [];
-    for (const f of pictures) {
-      if (!IMAGE_TYPES[f.type]) problems.push(`${f.name || "That image"} is not a PNG, JPEG, GIF or WebP.`);
-      else if (f.size > MAX_IMAGE_BYTES) problems.push(`${f.name || "That image"} is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB; crop or shrink it.`);
-      else urls.push(await dataUrl(f));
+    const added: { url: string; name: string; picture: boolean }[] = [];
+    for (const f of files) {
+      const label = f.name || "That file";
+      const picture = !!IMAGE_TYPES[f.type];
+      if (picture && f.size > MAX_IMAGE_BYTES) problems.push(`${label} is over ${MAX_IMAGE_BYTES / 1024 / 1024} MB; crop or shrink it.`);
+      else if (f.size > MAX_FILE_BYTES) problems.push(`${label} is over ${MAX_FILE_BYTES / 1024 / 1024} MB.`);
+      else if (f.size === 0) problems.push(`${label} is empty.`);
+      else added.push({ url: await dataUrl(f), name: f.name || "pasted image", picture });
     }
-    if (images.length + urls.length > MAX_IMAGES) problems.push(`Attach at most ${MAX_IMAGES} images to one message.`);
-    setImages((old) => [...old, ...urls].slice(0, MAX_IMAGES));
+    if (images.length + added.length > MAX_IMAGES) problems.push(`Attach at most ${MAX_IMAGES} files to one message.`);
+    setImages((old) => [...old, ...added].slice(0, MAX_IMAGES));
     setImageError(problems[0] ?? null);
     return true;
   };
@@ -159,7 +161,7 @@ export function Chat({
     if (!canSend) return;
     setSending({ busy: true });
     atBottom.current = true;
-    const r = await post<{ draft?: string }>(base, { ...params, text: draft, ...(images.length ? { images } : {}), ...(skill ? { skill } : {}) });
+    const r = await post<{ draft?: string }>(base, { ...params, text: draft, ...(images.length ? { images: images.map((i) => i.url) } : {}), ...(skill ? { skill } : {}) });
     if (r.state === "ready") {
       setDraft("");
       setSkill("");
@@ -226,7 +228,7 @@ export function Chat({
         }}
         onDrop={(e) => {
           const files = [...e.dataTransfer.files];
-          if (files.some((f) => f.type.startsWith("image/"))) {
+          if (files.length) {
             e.preventDefault();
             void attach(files);
           }
@@ -243,8 +245,8 @@ export function Chat({
           onChange={(e) => setDraft(e.target.value)}
           onPaste={(e) => {
             const files = [...e.clipboardData.files];
-            // Text pastes as usual; only an image is taken over.
-            if (files.some((f) => f.type.startsWith("image/"))) {
+            // Text pastes as usual; only a file or image is taken over.
+            if (files.length) {
               e.preventDefault();
               void attach(files);
             }
@@ -277,16 +279,16 @@ export function Chat({
           </div>
         )}
         {images.length > 0 && (
-          <ul className="chat-attachments" aria-label="Images to send">
-            {images.map((url, n) => (
+          <ul className="chat-attachments" aria-label="Attachments to send">
+            {images.map((a, n) => (
               <li key={n}>
-                <img src={url} alt={`Pasted image ${n + 1}`} />
+                {a.picture ? <img src={a.url} alt={`Pasted image ${n + 1}`} /> : <span className="chat-file">{a.name}</span>}
                 <button
                   type="button"
                   className="quiet-button"
                   onClick={() => setImages((old) => old.filter((_, k) => k !== n))}
                 >
-                  Remove<span className="visually-hidden"> image {n + 1}</span>
+                  Remove<span className="visually-hidden"> {a.picture ? `image ${n + 1}` : a.name}</span>
                 </button>
               </li>
             ))}
@@ -302,7 +304,7 @@ export function Chat({
             {sending.busy ? "Sending…" : "Send"}
           </button>
           <span className="hint">
-            {answering ? "The agent is answering." : "⌘ Enter sends. Paste or drop a screenshot to attach it."}
+            {answering ? "The agent is answering." : "⌘ Enter sends. Paste or drop a screenshot or any file to attach it."}
           </span>
           {sending.error && (
             <span className="run-error" role="alert">
@@ -351,7 +353,11 @@ function Message(props: MessageProps) {
               {m.images.map((name, n) => (
                 <li key={name}>
                   <a href={`/api/chat-images/${name}`} target="_blank" rel="noreferrer">
-                    <img src={`/api/chat-images/${name}`} alt={`Screenshot ${n + 1}, opens full size`} />
+                    {imageType(name) ? (
+                      <img src={`/api/chat-images/${name}`} alt={`Screenshot ${n + 1}, opens full size`} />
+                    ) : (
+                      <span className="chat-file">{attachmentLabel(name)}</span>
+                    )}
                   </a>
                 </li>
               ))}
@@ -586,7 +592,8 @@ function Answering({
 function dataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve(reader.result as string);
+    // The file's own name rides in the URL, so the agent finds "report.xlsx", not a bare id.
+    reader.onload = () => resolve((reader.result as string).replace(";base64,", `;name=${encodeURIComponent(file.name)};base64,`));
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });

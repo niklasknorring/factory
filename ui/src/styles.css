@@ -2096,6 +2096,21 @@ kbd {
   object-fit: contain;
 }
 
+.chat-file {
+  display: inline-block;
+  max-width: 14rem;
+  padding: 6px var(--space);
+  overflow: hidden;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 0.875rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-attachments a:focus-visible .chat-file,
 .chat-attachments a:focus-visible img {
   outline: 2px solid var(--focus);
   outline-offset: 2px;

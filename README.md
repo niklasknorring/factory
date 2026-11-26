@@ -226,8 +226,9 @@ skills, instructions, settings and hooks load, and so do your user-level ones.
   the process exits, so a slow Stop hook in the target is visible as such.
 - Tool calls that headless mode refused are listed on the run page, split
   into the commands Claude Code checks one by one, each with a suggested
-  pattern. "Allow in future runs" adds it to the loop's `allowedTools` in the
-  target's `factory.config.json` and commits only that file.
+  pattern. "Allow in future runs" adds it to the active agent profile's
+  `allowedTools` (or the loop's legacy `allowedTools`) in the target's
+  `factory.config.json` and commits only that file.
 - Usage is shown in the agent's unit: Claude Code's API-equivalent dollars
   (on a Claude plan it counts toward usage limits rather than being billed),
   or Copilot's premium requests. Units are never added together.

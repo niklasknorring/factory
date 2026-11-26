@@ -266,10 +266,25 @@ test("pasted images are stored, pointed out to the agent, readable by it and ser
 
   assert.equal((await send({ images: [PNG] })).status, 202, "an image alone is a message");
   await c.settled();
-  assert.equal((await send({ text: "x", images: ["data:text/html;base64,PGI+"] })).status, 400);
+  assert.equal((await send({ text: "x", images: ["not a data url"] })).status, 400);
   assert.equal((await send({ text: "x", images: Array(7).fill(PNG) })).status, 400);
   assert.equal((await send({ text: " " })).status, 400);
   assert.ok(existsSync(dir));
+
+  // Any other file goes the same way, under its own name; only pictures and PDFs open in the browser.
+  const doc = (type: string, name: string) => `data:${type};name=${encodeURIComponent(name)};base64,${Buffer.from("%PDF fake").toString("base64")}`;
+  assert.equal((await send({ text: "See the spec", images: [doc("application/pdf", "Spec v2.pdf"), doc("application/vnd.ms-excel", "plan.xls")] })).status, 202);
+  await c.settled();
+  const withFiles = (await c.view()).messages.filter((m: any) => m.role === "owner").pop();
+  assert.equal(withFiles.images.length, 2);
+  assert.match(withFiles.images[0], /^[0-9a-f-]{36}_Spec-v2\.pdf$/);
+  const prompt2 = c.args()[c.args().indexOf("-p") + 1]!;
+  assert.match(prompt2, /attached 2 files\. Read each[\s\S]*Spec-v2\.pdf[\s\S]*plan\.xls/);
+  const pdf = await c.app.request(`/api/chat-images/${withFiles.images[0]}`);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  const xls = await c.app.request(`/api/chat-images/${withFiles.images[1]}`);
+  assert.equal(xls.headers.get("content-type"), "application/octet-stream");
+  assert.match(xls.headers.get("content-disposition")!, /^attachment; filename="plan\.xls"$/);
 });
 
 test("a target whose chats run on Copilot: read-only flags, one session resumed by id, images attached, premium requests", async () => {

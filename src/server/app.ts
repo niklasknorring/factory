@@ -15,7 +15,7 @@ import { lineDiff, type DiffLine } from "../core/line-diff.ts";
 import { withoutProposal } from "../core/triage-proposal.ts";
 import { commitNewFiles, intakeKey, intakePreviewOf, planInFolder, previewOf, type ChatLive, type ChatService, type FilingTarget, type Peer } from "../driver/chat.ts";
 import { slugOf } from "../core/new-issue.ts";
-import { imageType, isImageName, parseImages } from "../core/chat-images.ts";
+import { attachmentLabel, imageType, isImageName, parseImages } from "../core/chat-images.ts";
 import { branchesView, effectiveBranch, switchBranch, type BranchesView } from "../driver/branches.ts";
 import { commitFiles, fetchRemote, pushBranch, pushState, type PushResult, type PushState } from "../driver/push.ts";
 import { randomUUID } from "node:crypto";
@@ -575,7 +575,14 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     const dir = chat?.service.imagesDir;
     const path = dir && isImageName(file) ? join(dir, file) : null;
     if (!path || !existsSync(path)) return c.json({ errors: ["no such image"] }, 404);
-    return c.body(readFileSync(path), 200, { "content-type": imageType(file)!, "cache-control": "private, max-age=31536000, immutable" });
+    const type = imageType(file) ?? (file.endsWith(".pdf") ? "application/pdf" : null);
+    // Only pictures and PDFs open in the browser; any other file is downloaded, never run from this origin.
+    return c.body(readFileSync(path), 200, {
+      "content-type": type ?? "application/octet-stream",
+      "x-content-type-options": "nosniff",
+      ...(type ? {} : { "content-disposition": `attachment; filename="${attachmentLabel(file)}"` }),
+      "cache-control": "private, max-age=31536000, immutable",
+    });
   });
 
   const projectChatTarget = (name: string) => {

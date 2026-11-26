@@ -10,7 +10,7 @@ import { parseProposal, planProposal } from "../core/triage-proposal.ts";
 import { issueFolder, parseIntake, planNewIssues, type NewIssuesPlan } from "../core/new-issue.ts";
 import { planFiling, type FiledPart, type FilingPart } from "../core/filing.ts";
 import type { PlannedIssue } from "../core/backlog.ts";
-import { withImages, type PastedImage } from "../core/chat-images.ts";
+import { imageType, storedName, withImages, type PastedImage } from "../core/chat-images.ts";
 import type { ChatMessage, ChatStore } from "./chat-store.ts";
 import type { AgentProcess, Executor } from "./executor.ts";
 import { dirtyFiles, git } from "./git.ts";
@@ -240,7 +240,7 @@ export class ChatService {
     const turn = { live: { startedAt: new Date().toISOString(), activity: [], text: "" } as ChatLive, proc: null as AgentProcess | null, stopped: false };
     this.#live.set(k, turn);
     const { store } = this.deps;
-    const names = images.map((i) => `${randomUUID()}.${i.ext}`);
+    const names = images.map((i) => storedName(randomUUID(), i));
     if (names.length) {
       mkdirSync(imagesDir!, { recursive: true });
       images.forEach((i, n) => writeFileSync(join(imagesDir!, names[n]!), i.data));
@@ -249,7 +249,7 @@ export class ChatService {
     store.add({ target: target.name, issue: chatKey, role: "owner", text: withSkillMark(skill, text), images: names, issueHash: null, usage: null, error: null, warning: null });
     this.#changed(target.name, chatKey);
     const paths = names.map((n) => join(imagesDir!, n));
-    void this.#turn(target, agent, chatKey, withImages(skill ? `${skillInstruction(skill)}\n\n${text}`.trim() : text, paths), paths, prompts, turn).finally(() => {
+    void this.#turn(target, agent, chatKey, withImages(skill ? `${skillInstruction(skill)}\n\n${text}`.trim() : text, paths), paths.filter((p) => imageType(p)), prompts, turn).finally(() => {
       this.#live.delete(k);
       this.#changed(target.name, chatKey);
     });

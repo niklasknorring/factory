@@ -8,8 +8,8 @@ const PATTERN = /^[A-Za-z][A-Za-z0-9_.-]*(\(.+\))?$/;
 export type AllowEdit = { ok: true; text: string; changed: boolean } | { ok: false; error: string };
 
 /**
- * Add `pattern` to `loops[loop].allowedTools` in a contract's JSON text. Refuses what the contract
- * denies on purpose, and anything that would leave the contract invalid.
+ * Add `pattern` to the active agent's allowed tools in a contract's JSON text. Refuses what the
+ * contract denies on purpose, and anything that would leave the contract invalid.
  */
 export function addAllowedTool(text: string, loop: string, pattern: string): AllowEdit {
   if (!PATTERN.test(pattern)) return { ok: false, error: `"${pattern}" is not a tool pattern like Bash(npm run *), shell(npm run) or write` };
@@ -21,12 +21,16 @@ export function addAllowedTool(text: string, loop: string, pattern: string): All
   }
   const l = raw?.loops?.[loop];
   if (!l || typeof l !== "object") return { ok: false, error: `the contract has no loop named "${loop}"` };
-  if (Array.isArray(l.disallowedTools) && l.disallowedTools.includes(pattern)) {
+  const current = parseContract(text);
+  if (!current.ok) return { ok: false, error: `the contract is invalid: ${current.errors.join("; ")}` };
+  const agent = current.contract.loops[loop]!.agent;
+  const options = l.agentProfiles === undefined ? l : (l.agentProfiles[agent] ??= {});
+  if (Array.isArray(options.disallowedTools) && options.disallowedTools.includes(pattern)) {
     return { ok: false, error: `${pattern} is in disallowedTools on purpose; change that by hand if you mean it` };
   }
-  const allowed: string[] = Array.isArray(l.allowedTools) ? l.allowedTools : [];
+  const allowed: string[] = Array.isArray(options.allowedTools) ? options.allowedTools : [];
   if (allowed.includes(pattern)) return { ok: true, text, changed: false };
-  l.allowedTools = [...allowed, pattern];
+  options.allowedTools = [...allowed, pattern];
   const out = `${JSON.stringify(raw, null, 2)}\n`;
   const check = parseContract(out);
   if (!check.ok) return { ok: false, error: `the contract would be invalid: ${check.errors.join("; ")}` };

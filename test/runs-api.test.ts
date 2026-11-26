@@ -144,6 +144,49 @@ test("allow: adds the pattern, commits only the contract, and is idempotent", as
   assert.equal(gitOut(path, "rev-list", "--count", "HEAD"), "2", "no second commit");
 });
 
+test("allow: after switching agents, updates only the selected profile", async () => {
+  const { app, path } = makeApp();
+  const switchAgent = await app.request("/api/targets/fixture/agent", {
+    method: "POST",
+    headers: json,
+    body: JSON.stringify({ agent: "copilot", profile: { model: "gpt-4.1", disallowedTools: ["shell(git push)"] } }),
+  });
+  assert.equal(switchAgent.status, 200);
+  const before = JSON.parse(readFileSync(join(path, "factory.config.json"), "utf8"));
+  const allow = (pattern: string) =>
+    app.request("/api/targets/fixture/allow", { method: "POST", headers: json, body: JSON.stringify({ pattern, loop: "issue" }) });
+  const response = await allow("write");
+  assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+  const updated = JSON.parse(readFileSync(join(path, "factory.config.json"), "utf8"));
+  assert.deepEqual(updated.loops.issue.agentProfiles.claude, before.loops.issue.agentProfiles.claude);
+  assert.deepEqual(updated.loops.issue.agentProfiles.copilot, { model: "gpt-4.1", disallowedTools: ["shell(git push)"], allowedTools: ["write"] });
+  assert.equal("allowedTools" in updated.loops.issue, false);
+  assert.equal(gitOut(path, "status", "--porcelain"), "");
+  const tools = await (await app.request("/api/targets/fixture/loops/issue/tools")).json() as { allowedTools: string[] };
+  assert.deepEqual(tools.allowedTools, ["write"]);
+  const head = gitOut(path, "rev-parse", "HEAD");
+  assert.equal(((await (await allow("write")).json()) as { changed: boolean }).changed, false);
+  assert.equal(gitOut(path, "rev-parse", "HEAD"), head);
+  const denied = await allow("shell(git push)");
+  assert.equal(denied.status, 409);
+  assert.match(((await denied.json()) as { errors: string[] }).errors[0]!, /disallowedTools on purpose/);
+  assert.equal(gitOut(path, "rev-parse", "HEAD"), head);
+  const argsFile = join(mkdtempSync(join(tmpdir(), "factory-allow-")), "args.json");
+  const previous = process.env.FAKE_ARGS_FILE;
+  process.env.FAKE_ARGS_FILE = argsFile;
+  try {
+    const started = await start(app, ".scratch/beta/issues/01-first.md");
+    assert.equal(started.status, 201);
+    await waitForStatus(app, ((await started.json()) as { run: { id: string } }).run.id);
+    const argv = (JSON.parse(readFileSync(argsFile, "utf8")) as { argv: string[] }).argv;
+    assert.ok(argv.includes("--allow-tool=write"), "the next run receives the newly allowed permission");
+    assert.ok(argv.includes("--deny-tool=shell(git push)"));
+  } finally {
+    if (previous === undefined) delete process.env.FAKE_ARGS_FILE;
+    else process.env.FAKE_ARGS_FILE = previous;
+  }
+});
+
 test("allow: refuses while the owner has uncommitted contract edits, and junk patterns", async () => {
   const { app, path } = makeApp();
   const allow = (pattern: string) =>

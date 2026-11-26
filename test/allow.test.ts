@@ -103,3 +103,17 @@ test("addAllowedTool keeps a Copilot loop's syntax: a Claude pattern there is re
   const bad = addAllowedTool(JSON.stringify(c), "issue", "Bash(npm run *)");
   assert.ok(!bad.ok && /Claude Code pattern/.test(bad.error));
 });
+
+test("addAllowedTool creates a missing active profile without changing other profiles", () => {
+  const c = JSON.parse(CONTRACT);
+  c.loops.issue.agent = "copilot";
+  c.loops.issue.agentProfiles = { claude: { allowedTools: ["Edit"] } };
+  const result = addAllowedTool(JSON.stringify(c), "issue", "write");
+  assert.ok(result.ok && result.changed);
+  assert.deepEqual(JSON.parse(result.text).loops.issue.agentProfiles, {
+    claude: { allowedTools: ["Edit"] },
+    copilot: { allowedTools: ["write"] },
+  });
+  const invalid = addAllowedTool(result.text, "issue", "Bash(npm run *)");
+  assert.ok(!invalid.ok && /Claude Code pattern/.test(invalid.error));
+});
