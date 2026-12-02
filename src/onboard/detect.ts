@@ -86,6 +86,19 @@ export function detect(path: string): Facts {
   };
 }
 
+/** The command that starts the project's own app, from what the repo says about itself; null when it says nothing. */
+export function devCommandFrom(f: Pick<Facts, "stack" | "scripts" | "packageManager">): string | null {
+  if (f.stack !== "node") return null;
+  const script = ["dev", "start", "serve"].find((s) => f.scripts[s]);
+  return script ? `${f.packageManager ?? "npm"} run ${script}` : null;
+}
+
+/** Same, reading the repo: for a target that is already registered. */
+export function devCommandOf(path: string): string | null {
+  const stack = stackOf(path);
+  return devCommandFrom({ stack, scripts: readScripts(path), packageManager: stack === "node" ? pmOf(path) : null });
+}
+
 function stackOf(path: string): Stack {
   const has = (f: string) => existsSync(join(path, f));
   if (has("package.json")) return "node";

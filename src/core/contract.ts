@@ -49,6 +49,22 @@ export function agentOptionsOf(loop: LoopSpec): AgentOptions {
   };
 }
 
+/** How the factory starts a target's own app (its dev server) from the dashboard. */
+export type RunSpec = {
+  /** Shell command, run with `sh -c` in `cwd`: `npm run dev`. */
+  command: string;
+  /** Relative to the target root. Default ".". */
+  cwd: string;
+  /** Added to the factory's environment (minus its own variables) for the app. */
+  env: Record<string, string>;
+  /** Passed to the app as PORT, and the only port the factory looks for. Unset: whichever port the app opens. */
+  port?: number;
+  /** The link the dashboard shows, instead of the one found. Must be a loopback address. */
+  url?: string;
+  /** How long the app may take to open a port before the start counts as failed. Default 60. */
+  readyTimeoutSeconds: number;
+};
+
 /** How a target repo describes itself to the factory. Everything target-specific comes from here. */
 export type TargetContract = {
   /** Glob relative to the target root; `*` matches one path segment. Directory wildcards name the feature. */
@@ -89,6 +105,8 @@ export type TargetContract = {
   crossLink?: { blockedStatus: string; blockedByLine: string };
   /** Opt-in: the factory may push `branch` to this remote, after `gate` passes when set. */
   push?: { remote: string; gate?: string };
+  /** Opt-in: the dashboard can start, stop and restart the target's own app. */
+  run?: RunSpec;
 };
 
 export type ContractResult = { ok: true; contract: TargetContract } | { ok: false; errors: string[] };
@@ -315,11 +333,64 @@ export function parseContract(text: string): ContractResult {
     crossLink = { blockedStatus, blockedByLine };
   }
 
+  let run: RunSpec | undefined;
+  if (raw.run !== undefined) run = parseRun(raw.run, errors);
+
   if (errors.length > 0) return { ok: false, errors };
   return {
     ok: true,
-    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, ...(workBranches ? { workBranches } : {}), backlogCommitPrefix, ...(crossLink ? { crossLink } : {}), ...(push ? { push } : {}) },
+    contract: { backlog, status, dependsOn, independent, comments, acceptance, loops, chatAgent: chatAgent as string, branch, ...(workBranches ? { workBranches } : {}), backlogCommitPrefix, ...(crossLink ? { crossLink } : {}), ...(push ? { push } : {}), ...(run ? { run } : {}) },
   };
+}
+
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** The `run` block. Problems go to `errors`, named by field. */
+function parseRun(v: unknown, errors: string[]): RunSpec | undefined {
+  if (!isObject(v)) {
+    errors.push("run must be an object");
+    return undefined;
+  }
+  const before = errors.length;
+  const command = typeof v.command === "string" && v.command.trim() !== "" ? v.command : (errors.push("run.command must be a non-empty string"), "");
+  let cwd = ".";
+  if (v.cwd !== undefined) {
+    if (typeof v.cwd !== "string" || v.cwd === "" || v.cwd.startsWith("/") || v.cwd.split("/").includes("..")) {
+      errors.push("run.cwd must be a relative path inside the target");
+    } else cwd = v.cwd;
+  }
+  const env: Record<string, string> = {};
+  if (v.env !== undefined) {
+    if (!isObject(v.env)) errors.push("run.env must be an object of strings");
+    else {
+      for (const [k, val] of Object.entries(v.env)) {
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(k)) errors.push(`run.env.${k}: not a valid variable name`);
+        else if (typeof val !== "string") errors.push(`run.env.${k} must be a string`);
+        else env[k] = val;
+      }
+    }
+  }
+  let port: number | undefined;
+  if (v.port !== undefined) {
+    if (typeof v.port !== "number" || !Number.isInteger(v.port) || v.port < 1 || v.port > 65535) errors.push("run.port must be a port number, 1-65535");
+    else port = v.port;
+  }
+  let url: string | undefined;
+  if (v.url !== undefined) {
+    let u: URL | null = null;
+    try {
+      if (typeof v.url === "string") u = new URL(v.url);
+    } catch {
+      // reported below
+    }
+    if (!u || !/^https?:$/.test(u.protocol) || !LOOPBACK_HOSTS.has(u.hostname)) {
+      errors.push("run.url must be an http(s) address on this machine: localhost, 127.0.0.1 or [::1]");
+    } else url = v.url as string;
+  }
+  const ready = v.readyTimeoutSeconds ?? 60;
+  if (typeof ready !== "number" || !Number.isInteger(ready) || ready <= 0) errors.push("run.readyTimeoutSeconds must be a positive integer");
+  if (errors.length > before) return undefined;
+  return { command, cwd, env, ...(port !== undefined ? { port } : {}), ...(url ? { url } : {}), readyTimeoutSeconds: ready as number };
 }
 
 /** Read the contract at a target's root. A missing file is its own state, not an error list. */

@@ -9,7 +9,11 @@ export type FactoryEvent =
   /** A chat gained a message, streamed text, or finished a turn. */
   | { type: "chat-changed"; target: string; issue: string }
   /** A new-project job moved to its next step, streamed activity, or finished. */
-  | { type: "bootstrap-changed"; id: string };
+  | { type: "bootstrap-changed"; id: string }
+  /** A target's own app started, became reachable, stopped or crashed. */
+  | { type: "app-changed"; target: string }
+  /** A target's own app printed more lines; readers fetch the lines after their cursor. */
+  | { type: "app-log"; target: string };
 
 export class EventBus {
   #listeners = new Set<(e: FactoryEvent) => void>();

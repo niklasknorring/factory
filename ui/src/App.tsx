@@ -17,6 +17,8 @@ export function App() {
   const [runSignal, setRunSignal] = useState(0);
   const [chatSignal, setChatSignal] = useState(0);
   const [projectSignal, setProjectSignal] = useState(0);
+  const [appSignal, setAppSignal] = useState(0);
+  const [appLogSignal, setAppLogSignal] = useState(0);
 
   useEffect(() => {
     // Run events arrive in bursts (a drain hands over from one run to the next within
@@ -43,6 +45,12 @@ export function App() {
       setChatSignal((n) => n + 1);
     }
     if (e.type === "resync" || e.type === "bootstrap-changed") setProjectSignal((n) => n + 1);
+    // Any target's app moves its lamp in the rail; only the open target's page needs the detail.
+    if (e.type === "resync" || e.type === "app-changed") {
+      setTargetsVersion((v) => v + 1);
+      if (e.type === "resync" || e.target === place.target) setAppSignal((n) => n + 1);
+    }
+    if (e.type === "resync" || (e.type === "app-log" && e.target === place.target)) setAppLogSignal((n) => n + 1);
     if (e.type === "resync" || e.type === "run-changed" || e.type === "drain-changed") {
       setRunSignal((n) => n + 1);
       setTargetsVersion((v) => v + 1);
@@ -65,7 +73,7 @@ export function App() {
       {place.view === "bootstrap" ? (
         <NewProjectPage place={place} go={go} signal={projectSignal} />
       ) : (
-        <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} chatSignal={chatSignal} />
+        <TargetArea target={target} place={place} go={go} version={version} runSignal={runSignal} chatSignal={chatSignal} appSignal={appSignal} appLogSignal={appLogSignal} />
       )}
     </div>
   );

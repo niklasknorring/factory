@@ -10,6 +10,7 @@ import { agentNames } from "../agents/registry.ts";
 import { localExecutor } from "../driver/executor.ts";
 import { Runner } from "../driver/runner.ts";
 import { Drainer } from "../driver/drain.ts";
+import { AppRunner } from "../driver/app-runner.ts";
 import { TraceStore } from "../driver/trace.ts";
 import { LimitsBoard } from "../driver/limits.ts";
 import { ChatService } from "../driver/chat.ts";
@@ -49,6 +50,7 @@ limits.seed();
 const reference = () => refreshPortfolio(config.targets, resolve(config.dataDir, "portfolio"));
 const runner = new Runner({ trace, executor, bus, limits, reference });
 const drainer = new Drainer({ runner, bus });
+const apps = new AppRunner({ bus });
 const chatStore = new ChatStore(trace.db);
 const chat = {
   store: chatStore,
@@ -85,10 +87,18 @@ const bootstrap = new BootstrapService({
   },
 });
 
-const app = createApp(config, { bus, runner, drainer, trace, chat, limits, bootstrap });
+const app = createApp(config, { bus, runner, drainer, apps, trace, chat, limits, bootstrap });
 // Built UI, when present (npm start). In dev, Vite serves the UI and proxies /api here.
 app.use("/*", serveStatic({ root: "ui/dist" }));
 
 serve({ fetch: app.fetch, hostname: config.host, port: config.port }, (info) => {
   console.log(`factory listening on http://${config.host}:${info.port}`);
 });
+
+// The targets' apps live and die with the factory: no dev server is left running on a port nobody can stop.
+process.on("exit", () => apps.killAllNow());
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  process.once(signal, () => {
+    void apps.stopAll().finally(() => process.exit(0));
+  });
+}

@@ -6,6 +6,10 @@ import type { EventBus } from "./events.ts";
 import type { LiveState, Runner } from "../driver/runner.ts";
 import type { BootstrapInfo, BootstrapService, BootstrapView } from "../driver/bootstrap.ts";
 import type { Drainer, DrainView } from "../driver/drain.ts";
+import type { AppLogs, AppRunner, AppView } from "../driver/app-runner.ts";
+import type { AppState } from "../core/app-run.ts";
+import { saveRun } from "../driver/run-config.ts";
+import { devCommandOf } from "../onboard/detect.ts";
 import type { Phase, Run, RunSummary, StoredEvent, StoredGate, TraceStore } from "../driver/trace.ts";
 import { requestGuard } from "./guard.ts";
 import { allowTool, commitContract, contractIsClean } from "../driver/allow.ts";
@@ -54,6 +58,20 @@ export type TargetView = {
   pushing?: boolean;
   /** The running drain, or the last one since the server started. */
   drain?: DrainView;
+  /** The contract can run the target's own app; where it stands. */
+  app?: { state: AppState; url: string | null };
+};
+
+/** The Run tab: what the contract says, the app's state, and what to offer when it says nothing. */
+export type AppPage = {
+  /** The contract has a `run` block. */
+  configured: boolean;
+  run: { command: string; cwd: string; port: number | null; url: string | null; readyTimeoutSeconds: number } | null;
+  /** A command the repo's own scripts point to, when nothing is configured. */
+  suggestion: string | null;
+  app: AppView;
+  /** An agent run or drain is working in this target: its builds can clash with the app's. */
+  agentActive: boolean;
 };
 
 export type RunView = { run: Run; phases: Phase[]; gates: StoredGate[]; live: LiveState | null };
@@ -72,6 +90,8 @@ export type AppDeps = {
   bus?: EventBus;
   runner?: Runner;
   drainer?: Drainer;
+  /** Starts and stops the targets' own apps. Without it the app routes answer 503. */
+  apps?: AppRunner;
   trace?: TraceStore;
   chat?: { service: ChatService; store: ChatStore };
   limits?: LimitsBoard;
@@ -154,7 +174,7 @@ function branchesText(c: { branch: string; workBranches?: string[] }): string {
 }
 
 /** The HTTP API. Kept free of listening/static concerns so tests can call it with app.request(). */
-export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, chat, limits, bootstrap, skills = new SkillInstaller(), today = isoToday }: AppDeps = {}) {
+export function createApp(config: FactoryConfig, { bus, runner, drainer, apps, trace, chat, limits, bootstrap, skills = new SkillInstaller(), today = isoToday }: AppDeps = {}) {
   const app = new Hono();
   app.use("/api/*", requestGuard());
 
@@ -281,6 +301,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
         const contract: ContractView = s.state === "invalid" ? { state: "invalid", errors: s.errors } : { state: s.state };
         const active = trace?.activeRun(t.name);
         const drain = drainer?.view(t.name);
+        const appView = s.state === "valid" && s.contract.run && apps ? apps.view(t.name) : null;
         const primaryLoop = s.state === "valid" ? (s.contract.loops.issue ?? Object.values(s.contract.loops)[0]!) : null;
         return {
           name: t.name,
@@ -299,6 +320,7 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
           ...(s.state === "valid" && s.contract.workBranches ? { workBranches: true } : {}),
           ...(pushing.has(t.name) ? { pushing: true } : {}),
           ...(drain ? { drain } : {}),
+          ...(appView ? { app: { state: appView.state, url: appView.url } } : {}),
         };
       }),
     ),
@@ -453,6 +475,87 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
   app.post("/api/targets/:name/drain/pause", (c) => {
     if (!drainer?.pause(c.req.param("name"))) return c.json({ errors: ["no drain is running on this target"] }, 409);
     return c.json({ drain: drainer.view(c.req.param("name")) });
+  });
+
+  // The target's own app (its dev server): state, start, stop, restart, and its log.
+  const appTarget = (name: string) => {
+    if (!apps) return { ok: false as const, status: 503 as const, errors: ["this server was started without an app runner"] };
+    const target = config.targets.find((t) => t.name === name);
+    if (!target) return { ok: false as const, status: 404 as const, errors: [`no target named "${name}"`] };
+    if (!existsSync(target.path)) return { ok: false as const, status: 409 as const, errors: [`${target.path} does not exist`] };
+    return { ok: true as const, target, apps };
+  };
+  // The command comes from the contract as it is now, so a change to it applies at the next start.
+  const appSpec = (path: string) => {
+    const s = loadContract(path);
+    if (s.state !== "valid") return { ok: false as const, errors: [`the contract is ${s.state}`] };
+    if (!s.contract.run) return { ok: false as const, errors: ["this target's contract has no run command; set one on the Run tab"] };
+    return { ok: true as const, run: s.contract.run };
+  };
+
+  app.get("/api/targets/:name/app", (c) => {
+    const t = appTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const s = loadContract(t.target.path);
+    const run = s.state === "valid" ? (s.contract.run ?? null) : null;
+    return c.json({
+      configured: !!run,
+      run: run ? { command: run.command, cwd: run.cwd, port: run.port ?? null, url: run.url ?? null, readyTimeoutSeconds: run.readyTimeoutSeconds } : null,
+      suggestion: run ? null : devCommandOf(t.target.path),
+      app: t.apps.view(t.target.name),
+      agentActive: !!runner?.isActive(t.target.name) || !!drainer?.isActive(t.target.name),
+    } satisfies AppPage);
+  });
+
+  app.get("/api/targets/:name/app/logs", (c) => {
+    const t = appTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const after = Number(c.req.query("after") ?? "0");
+    return c.json(t.apps.logs(t.target.name, Number.isInteger(after) && after >= 0 ? after : 0) satisfies AppLogs);
+  });
+
+  app.post("/api/targets/:name/app/start", (c) => {
+    const t = appTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const spec = appSpec(t.target.path);
+    if (!spec.ok) return c.json({ errors: spec.errors }, 409);
+    const r = t.apps.start(t.target, spec.run);
+    return r.ok ? c.json({ app: r.view }, 201) : c.json({ errors: [r.reason] }, 409);
+  });
+
+  app.post("/api/targets/:name/app/stop", async (c) => {
+    const t = appTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    return c.json({ app: await t.apps.stop(t.target.name) });
+  });
+
+  app.post("/api/targets/:name/app/restart", async (c) => {
+    const t = appTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const spec = appSpec(t.target.path);
+    if (!spec.ok) return c.json({ errors: spec.errors }, 409);
+    const r = await t.apps.restart(t.target, spec.run);
+    return r.ok ? c.json({ app: r.view }) : c.json({ errors: [r.reason] }, 409);
+  });
+
+  // Set what the Run tab starts: edits the contract and commits only that file.
+  app.put("/api/targets/:name/app/config", async (c) => {
+    const t = appTarget(c.req.param("name"));
+    if (!t.ok) return c.json({ errors: t.errors }, t.status);
+    const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+    if (typeof body?.command !== "string" || body.command.trim() === "") return c.json({ errors: ['send {"command": "npm run dev"}'] }, 400);
+    const input = {
+      command: body.command,
+      ...(typeof body.cwd === "string" && body.cwd !== "" && body.cwd !== "." ? { cwd: body.cwd } : {}),
+      ...(typeof body.port === "number" ? { port: body.port } : {}),
+      ...(typeof body.url === "string" && body.url !== "" ? { url: body.url } : {}),
+    };
+    // A run or drain owns the tree and the commit; wait for it.
+    if (busy(t.target.name)) return c.json({ errors: ["a run is active on this target; set the command when the run is over"] }, 409);
+    const r = await saveRun(t.target.path, input);
+    if (!r.ok) return c.json({ errors: [r.error] }, 409);
+    bus?.publish({ type: "targets-changed" });
+    return c.json(r);
   });
 
   // What a loop may do without asking, for the run page's Allow buttons.

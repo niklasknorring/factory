@@ -2957,3 +2957,224 @@ kbd {
     flex-direction: column;
   }
 }
+
+/* Run the app: a readout, the address plate, and the app's own output. */
+.app-run {
+  display: grid;
+  gap: calc(var(--space) * 2);
+  max-width: 56rem;
+}
+
+.app-run > .issue-title {
+  margin-bottom: 0;
+}
+
+.app-panel {
+  --tone: var(--lamp-idle);
+  display: grid;
+  gap: calc(var(--space) * 1.5);
+  padding: calc(var(--space) * 2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-panel);
+  background: var(--panel);
+  box-shadow: var(--lift), inset 4px 0 0 var(--tone);
+}
+
+.app-panel[data-state="running"] { --tone: var(--lamp-ready); }
+.app-panel[data-state="starting"],
+.app-panel[data-state="stopping"] { --tone: var(--lamp-running); }
+.app-panel[data-state="crashed"],
+.app-panel[data-state="failed"] { --tone: var(--lamp-stop); }
+
+.app-readout {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space) calc(var(--space) * 1.5);
+}
+
+.app-readout .lamp {
+  align-self: center;
+}
+
+.app-state {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1;
+}
+
+.app-uptime {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one loud thing here: the address, set like a station sign. */
+.app-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px calc(var(--space) * 2);
+  margin: 0;
+  padding: var(--space) calc(var(--space) * 2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-card);
+  background: var(--raised);
+  box-shadow: var(--lift);
+  text-decoration: none;
+}
+
+a.app-address:hover .app-address-open {
+  text-decoration: underline;
+}
+
+.app-address-url {
+  font-family: var(--font-display);
+  font-size: var(--step-2);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  overflow-wrap: anywhere;
+}
+
+.app-address-open {
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+  font-weight: 600;
+}
+
+.app-address-off {
+  border-style: dashed;
+  background: none;
+  box-shadow: none;
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.app-actions,
+.app-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space);
+}
+
+.app-btn {
+  padding: 5px calc(var(--space) * 2);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--raised);
+  color: var(--ink);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.app-btn:hover:not(:disabled) {
+  border-color: var(--ink);
+}
+
+.app-btn-go {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--panel);
+}
+
+.app-btn-go:hover:not(:disabled) {
+  background: var(--ink-soft);
+  border-color: var(--ink-soft);
+}
+
+.app-btn-stop {
+  color: var(--lamp-stop);
+}
+
+.app-btn-stop:hover:not(:disabled) {
+  border-color: var(--lamp-stop);
+}
+
+.app-btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.app-field {
+  display: grid;
+  flex: 1 1 18rem;
+  gap: 2px;
+  color: var(--ink-soft);
+  font-size: var(--step--1);
+}
+
+.app-field input {
+  padding: 5px var(--space);
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--raised);
+  color: var(--ink);
+  font: inherit;
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+.app-panel-empty .app-empty-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--step-1);
+  font-weight: 700;
+}
+
+.app-settings {
+  font-size: var(--step--1);
+}
+
+.app-settings summary {
+  width: fit-content;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.app-settings[open] {
+  display: grid;
+  gap: var(--space);
+}
+
+.app-facts {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 2px calc(var(--space) * 2);
+  margin: 0;
+}
+
+.app-facts dt {
+  color: var(--ink-soft);
+}
+
+.app-facts dd {
+  margin: 0;
+}
+
+.app-log-wrap .section-title {
+  margin-top: 0;
+}
+
+.app-log {
+  height: 22rem;
+  margin: 0;
+  padding: var(--space) calc(var(--space) * 1.5);
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-ctl);
+  background: var(--trough);
+  font-family: ui-monospace, "SF Mono", Menlo, monospace;
+  font-size: var(--step--1);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 40rem) {
+  .app-log {
+    height: 16rem;
+  }
+}

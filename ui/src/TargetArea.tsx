@@ -8,6 +8,7 @@ import {
   type AgentOptions,
   type BacklogPlan,
   type Load,
+  appTone,
   type TargetView,
 } from "./api.ts";
 import { Board } from "./Board.tsx";
@@ -22,6 +23,8 @@ import { PushPage } from "./PushPage.tsx";
 import { BranchBar } from "./BranchBar.tsx";
 import { Chat } from "./Chat.tsx";
 import { SkillsPage } from "./SkillsPage.tsx";
+import { AppPage } from "./AppPage.tsx";
+import { Lamp } from "./Lamp.tsx";
 import type { PushView } from "./api.ts";
 import { linkTo, type Place } from "./nav.ts";
 
@@ -33,6 +36,8 @@ export function TargetArea({
   version,
   runSignal,
   chatSignal,
+  appSignal,
+  appLogSignal,
 }: {
   target: TargetView | null;
   place: Place;
@@ -43,6 +48,10 @@ export function TargetArea({
   runSignal: number;
   /** Changes when the open issue's chat changed. */
   chatSignal: number;
+  /** Changes when this target's app changed state. */
+  appSignal: number;
+  /** Changes when this target's app printed more. */
+  appLogSignal: number;
 }) {
   const [plan, setPlan] = useState<Load<BacklogPlan>>({ state: "loading" });
   const [agent, setAgent] = useState(target?.agent ?? "claude");
@@ -369,6 +378,10 @@ export function TargetArea({
             <a {...linkTo(at("skills"), go)} aria-current={place.view === "skills" && !place.issue ? "page" : undefined}>
               Skills
             </a>
+            <a {...linkTo(at("run"), go)} aria-current={place.view === "run" && !place.issue ? "page" : undefined}>
+              {target.app && <Lamp tone={appTone(target.app.state)} />}
+              Run app
+            </a>
             {target.pushable && (
               <a {...linkTo(at("push"), go)} aria-current={place.view === "push" && !place.issue ? "page" : undefined}>
                 Push{toPush !== null && <span className="tab-count">{toPush}</span>}
@@ -404,6 +417,8 @@ export function TargetArea({
             skillsFor={target.name}
           />
         </div>
+      ) : place.view === "run" && !place.issue ? (
+        <AppPage key={target.name} target={target.name} signal={appSignal} logSignal={appLogSignal} />
       ) : plan.state === "loading" ? (
         <p className="empty">Reading the backlog…</p>
       ) : plan.state === "error" ? (

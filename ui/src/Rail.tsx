@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { AgentLimits } from "./AgentLimits.tsx";
-import { agentLabel, load, post, type Load, type TargetView, type Tone } from "./api.ts";
+import { agentLabel, appStateLabel, appTone, load, post, type Load, type TargetView, type Tone } from "./api.ts";
 import { Lamp, StackLight } from "./Lamp.tsx";
 import type { LiveState } from "./live.ts";
 import { linkTo, type Place } from "./nav.ts";
@@ -197,6 +197,11 @@ function TargetList({ targets, selected, view, go }: { targets: TargetView[]; se
             {t.activeRun && (
               <a className="target-run" {...linkTo({ target: t.name, view: "board", issue: null, run: t.activeRun.id }, go)}>
                 <Lamp tone="running" /> Running {t.activeRun.issue.split("/").pop()}
+              </a>
+            )}
+            {t.app && t.app.state !== "stopped" && (
+              <a className="target-run" {...linkTo({ target: t.name, view: "run", issue: null }, go)}>
+                <Lamp tone={appTone(t.app.state)} /> App: {appStateLabel(t.app.state).toLowerCase()}
               </a>
             )}
           </li>

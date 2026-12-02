@@ -200,3 +200,14 @@ test("install-skill: links once, is idempotent, refuses to replace something els
   mkdirSync(join(other, ".agents/skills/onboard"), { recursive: true });
   assert.ok(!installSkill(home, other).ok);
 });
+
+test("init: the contract gets a run command from the repo's own scripts, and none when it has no dev script", () => {
+  const f = detect(tmp());
+  const run = (o: Partial<typeof f>) => (buildContract({ ...f, ...o }) as { run?: { command: string } }).run;
+  assert.equal(run({ stack: "node", scripts: { dev: "vite", start: "x" }, packageManager: "pnpm" })?.command, "pnpm run dev");
+  assert.equal(run({ stack: "node", scripts: { start: "node s.js" }, packageManager: "npm" })?.command, "npm run start");
+  assert.equal(run({ stack: "node", scripts: { test: "x" }, packageManager: "npm" }), undefined);
+  assert.equal(run({ stack: "cargo", scripts: {}, packageManager: null }), undefined);
+  const r = parseContract(JSON.stringify(buildContract({ ...f, stack: "node", scripts: { dev: "vite" }, packageManager: "npm" })));
+  assert.ok(r.ok && r.contract.run?.command === "npm run dev");
+});

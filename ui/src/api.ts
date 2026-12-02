@@ -9,6 +9,9 @@ export type { SkillInstalled, SkillLookup, SkillsView };
 export type { Candidate, SkillView } from "../../src/driver/skills.ts";
 export type { Phase, Run, RunSummary, StoredEvent, StoredGate } from "../../src/driver/trace.ts";
 export type { DrainView } from "../../src/driver/drain.ts";
+export type { AppLogLine, AppLogs, AppView } from "../../src/driver/app-runner.ts";
+export type { AppPage } from "../../src/server/app.ts";
+export { appStateLabel, appTone, type AppState } from "../../src/core/app-run.ts";
 export type { AgentOptions } from "../../src/core/contract.ts";
 import type { Run } from "../../src/driver/trace.ts";
 import type { Tone } from "../../src/core/backlog.ts";
@@ -36,11 +39,11 @@ export async function load<T>(url: string): Promise<Load<T>> {
   return { state: "error", errors: errors?.length ? errors : [`${url} answered ${res.status}`] };
 }
 
-/** POST JSON; same error handling as `load`. */
-export async function post<T>(url: string, body: unknown): Promise<Load<T>> {
+/** Send JSON with `method`; same error handling as `load`. */
+async function send<T>(method: string, url: string, body: unknown): Promise<Load<T>> {
   let res: Response;
   try {
-    res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    res = await fetch(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   } catch {
     return { state: "error", errors: ["The factory server is not reachable. Start it with npm run dev."] };
   }
@@ -49,6 +52,9 @@ export async function post<T>(url: string, body: unknown): Promise<Load<T>> {
   const errors = (data as { errors?: string[] } | null)?.errors;
   return { state: "error", errors: errors?.length ? errors : [`${url} answered ${res.status}`] };
 }
+
+export const post = <T,>(url: string, body: unknown) => send<T>("POST", url, body);
+export const put = <T,>(url: string, body: unknown) => send<T>("PUT", url, body);
 
 export function fmtDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000));

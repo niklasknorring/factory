@@ -56,3 +56,13 @@ Skills the owner added sit first, on raised cards; built-in ones follow, quieter
 steps (look up a GitHub link, then pick and install) and says plainly that skills carry instructions and
 scripts. In a chat, a "Use a skill" select under the message box applies to the next message only; the
 transcript shows it as `/folder text`.
+
+## Run app tab
+
+A readout, then the address. The state is set in the condensed display face beside its lamp (green running,
+amber starting or stopping, red crashed or didn't start, idle stopped), with uptime in soft ink. The address
+is the loud thing: the link set like a station sign on a raised plate, the whole plate a link that opens in a
+new tab; before the app has a port it is a dashed, quiet line saying so. Start is the one filled button;
+Restart is outlined; Stop is outlined in the stop colour. Output is a plain trough, monospace, following the
+newest line unless the reader scrolls up. A failure says what happened (exit code, or no port in N s) and
+points to the output.

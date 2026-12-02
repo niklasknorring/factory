@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node
 import { dirname, join } from "node:path";
 import { CONTRACT_FILE, parseContract } from "../core/contract.ts";
 import { BUNDLED_SKILLS } from "../core/skills.ts";
-import type { Facts } from "./detect.ts";
+import { devCommandFrom, type Facts } from "./detect.ts";
 
 const TEMPLATES = join(import.meta.dirname, "templates");
 const FACTORY_SKILLS = join(import.meta.dirname, "../../.agents/skills");
@@ -77,6 +77,8 @@ export function buildContract(f: Facts): Record<string, unknown> {
     },
     crossLink: { blockedStatus: "blocked", blockedByLine: "Blocked by {path}" },
     branch: f.git.branch ?? "main",
+    // The dashboard can start, stop and restart the project's own app.
+    ...(devCommandFrom(f) ? { run: { command: devCommandFrom(f) } } : {}),
     // The dashboard can start and switch `feat/*` branches; each is pushed to a branch of the same name.
     workBranches: ["feat/*"],
     backlogCommitPrefix: "chore(backlog):",

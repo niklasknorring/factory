@@ -381,6 +381,50 @@ had no answer. Two ways to give it one:
   member can read the others. Use it for projects on the same host, say
   `{ "name": "hetzner", "targets": ["phonebot", "padelclub", "2ndbrain"] }`.
 
+## Running the project's app
+
+A target can let the factory start its own app, usually a dev server, from the
+**Run app** tab:
+
+```json
+"run": { "command": "npm run dev" }
+```
+
+Optional fields: `cwd` (relative to the repo, default `.`), `env` (added to the
+app's environment), `port` (passed to the app as `PORT`, and the only port the
+factory looks for), `url` (the link to show instead of the one found; must be
+`localhost`, `127.0.0.1` or `[::1]`), `readyTimeoutSeconds` (default 60).
+
+- **Start, Stop, Restart** and a state: Not running, Starting, Running,
+  Stopping, Crashed (it exited with an error while running), Didn't start (it
+  exited, or opened no port within `readyTimeoutSeconds`). The target's rail
+  entry and the tab carry a lamp for it.
+- **The link.** Dev servers pick their own port (Vite and Next move on when
+  one is taken), so the factory finds it instead of assuming one: it lists
+  what the app's process tree is listening on (`ps` and `lsof`, macOS and Linux),
+  and falls back to the address the app printed, if that answers. A pinned
+  `port` or `url` is checked by connecting to it, which also suits a command
+  that starts something else (`docker compose up`). The link shows once a port
+  is open.
+- **Output.** The tab shows the last 2000 lines of what the app printed.
+- **No command yet?** The tab suggests the project's own `dev` (else `start`,
+  else `serve`) script, and saving it writes `run` to `factory.config.json` and
+  commits that file alone. Onboarding writes it for new targets.
+- **Environment.** The app gets the factory's environment minus `FACTORY_*`,
+  `npm_*`, `INIT_CWD`, `NODE_ENV` and `PORT`, so a leaked `NODE_ENV` can't change
+  what a dev server does. Then `env`, then `PORT` from `port`.
+- **Lifetime.** The app runs in its own process group, so Stop ends its
+  children too (SIGTERM, then SIGKILL after 5 s). Apps end with the factory: on
+  Ctrl-C or SIGTERM they are stopped first. Restarting the factory (including
+  `npm run dev` reloading on a source change) therefore stops them.
+- An agent run building in the same repo can clash with a running dev server
+  (Next.js's `.next` folder is shared); the tab warns, it does not block.
+- API: `GET /api/targets/:name/app` (state, the contract's settings, a suggested
+  command), `POST …/app/start`, `…/app/stop`, `…/app/restart`,
+  `GET …/app/logs?after=<n>`, `PUT …/app/config` with `{ command }`. `app` on
+  `GET /api/targets` carries `{ state, url }`. State changes arrive as
+  `app-changed` events on `/api/events`, new output as `app-log`.
+
 ## Pushing
 
 A target can let the factory push its branch:
