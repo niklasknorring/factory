@@ -49,6 +49,9 @@ Local config: copy `factory.example.json` to `factory.json` (gitignored).
   scaffolds and proves the starter, an agent runs the `bootstrap` + `onboard` skills, code
   verifies. A skill that the agent must read is inlined into its prompt, since the new
   folder can't see the factory's `.agents/skills`.
+- `src/driver/clone.ts` — onboard from a Git URL (`POST /api/onboard` with `url`): validates ssh/https URLs only,
+  lists private keys in `~/.ssh` (header only, never contents), and builds the clone env (no prompts, `GIT_SSH_COMMAND`
+  with `-i <key> -o IdentitiesOnly=yes` when one is picked). Keys are chosen by listed file name, never by path.
 - `src/driver/skills.ts` — the Skills tab: lists a target's `.claude/skills`, and installs skills from a
   GitHub link (lookup, then install; copies the picked folders and commits only them). Chats can pick a
   skill per message (`skill` in the chat POST bodies; `src/core/skills.ts`).

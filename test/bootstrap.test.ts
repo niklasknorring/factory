@@ -89,7 +89,7 @@ test("loop: claude may run the onboard CLI and commit but not push; copilot gets
 });
 
 /** A service whose agent is test/fixtures/fake-bootstrap.ts and whose starter check is a stub. */
-function makeService(o: { check?: () => Promise<{ ok: true } | { ok: false; step: string; output: string }>; timeoutMs?: number } = {}) {
+function makeService(o: { check?: () => Promise<{ ok: true } | { ok: false; step: string; output: string }>; timeoutMs?: number; clone?: unknown; sshDir?: string } = {}) {
   const parent = tmp();
   const bus = new EventBus();
   const events: FactoryEvent[] = [];
@@ -111,6 +111,8 @@ function makeService(o: { check?: () => Promise<{ ok: true } | { ok: false; step
       return { ok: true };
     },
     check: (o.check ?? (async () => ({ ok: true }))) as never,
+    sshDir: o.sshDir ?? tmp(),
+    ...(o.clone ? { clone: o.clone as never } : {}),
     ...(o.timeoutMs ? { timeoutMs: o.timeoutMs } : {}),
   });
   return { service, parent, events, registered, argsFile };
@@ -367,4 +369,52 @@ test("onboard API validates and starts existing-repository jobs", async () => {
   const job = await response.json() as BootstrapView;
   assert.equal(job.kind, "onboard");
   assert.equal((await finished(service, job.id)).status, "done");
+});
+
+test("clone job: fetches the URL with the picked key, then onboards the clone and registers it", async () => {
+  process.env.FAKE_BOOT = "ok";
+  const sshDir = tmp();
+  writeFileSync(join(sshDir, "work"), "-----BEGIN OPENSSH PRIVATE KEY-----\n");
+  const seen: { url: string; dest: string; key: string | undefined }[] = [];
+  const clone = async (url: string, dest: string, o: { key?: { name: string } | null }) => {
+    seen.push({ url, dest, key: o.key?.name });
+    mkdirSync(dest);
+    git(dest, "init", "-q", "-b", "main");
+    writeFileSync(join(dest, "README.md"), "# Cloned\n");
+    git(dest, "add", "README.md");
+    git(dest, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "commit", "-qm", "initial");
+    return { ok: true };
+  };
+  const { service, registered, parent } = makeService({ sshDir, clone });
+  assert.deepEqual(service.info().sshKeys, [{ name: "work" }]);
+  const started = service.startClone({ url: "git@github.com:o/cloned.git", sshKey: "work" });
+  assert.ok(started.ok, started.ok ? "" : started.errors.join("; "));
+  const job = await finished(service, started.job.id);
+  assert.equal(job.status, "done", job.error ?? "");
+  assert.deepEqual(job.steps.map((s) => [s.id, s.state]), [["clone", "done"], ["inspect", "done"], ["agent", "done"], ["verify", "done"], ["register", "done"]]);
+  assert.deepEqual(seen, [{ url: "git@github.com:o/cloned.git", dest: join(parent, "cloned"), key: "work" }]);
+  assert.deepEqual(registered, [{ name: "cloned", path: join(parent, "cloned") }]);
+});
+
+test("clone job: a failed clone stops there, registers nothing and shows git's reason", async () => {
+  const { service, registered } = makeService({ clone: async () => ({ ok: false, error: "Permission denied (publickey)." }) });
+  const started = service.startClone({ url: "git@github.com:o/private.git" });
+  assert.ok(started.ok);
+  const job = await finished(service, started.job.id);
+  assert.equal(job.status, "failed");
+  assert.deepEqual(job.steps.map((s) => s.state), ["failed", "pending", "pending", "pending", "pending"]);
+  assert.match(job.error!, /Permission denied/);
+  assert.deepEqual(registered, []);
+});
+
+test("onboard API: a url starts a clone job and a bad one is refused", async () => {
+  const { service, parent } = makeService({ clone: async () => ({ ok: false, error: "no network" }) });
+  const app = createApp({ host: "127.0.0.1", port: 4700, dataDir: parent, targets: [] }, { bootstrap: service });
+  const post = (body: unknown) => app.request("/api/onboard", { method: "POST", headers: json, body: JSON.stringify(body) });
+  assert.equal((await post({ url: "ext::sh -c id" })).status, 400);
+  const ok = await post({ url: "git@github.com:o/r.git" });
+  assert.equal(ok.status, 202);
+  const job = await ok.json() as BootstrapView;
+  assert.equal(job.steps[0]!.id, "clone");
+  assert.equal((await finished(service, job.id)).status, "failed");
 });

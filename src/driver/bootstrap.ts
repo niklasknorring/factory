@@ -11,6 +11,7 @@ import { checkScaffold, repoAround, scaffoldProject, STACKS } from "../onboard/s
 import { nameFor } from "../onboard/register.ts";
 import { verifyTarget, type Check } from "../onboard/verify.ts";
 import { coalesce, type EventBus } from "../server/events.ts";
+import { cloneRepo, listSshKeys, parseRepoUrl, type SshKey } from "./clone.ts";
 import type { AgentProcess, Executor } from "./executor.ts";
 import type { LimitsBoard } from "./limits.ts";
 
@@ -19,7 +20,9 @@ export const AUTO_STACK = "auto";
 
 export type BootstrapRequest = { name: string; brief: string; stack: string; parent?: string; agent?: string };
 export type OnboardRequest = { path: string; name?: string; brief?: string; agent?: string };
-export type StepId = "scaffold" | "checks" | "inspect" | "agent" | "verify" | "register";
+/** Onboard a repository that is not on this machine yet: clone `url` into `parent/name` first. */
+export type CloneRequest = { url: string; name?: string; parent?: string; sshKey?: string; brief?: string; agent?: string };
+export type StepId = "scaffold" | "checks" | "clone" | "inspect" | "agent" | "verify" | "register";
 export type StepState = "pending" | "running" | "done" | "failed" | "skipped";
 export type BootstrapStep = { id: StepId; label: string; state: StepState; detail?: string };
 export type BootstrapView = {
@@ -48,10 +51,13 @@ export type BootstrapInfo = {
   /** Where a new project goes unless the form says otherwise. */
   parent: string;
   stacks: { id: string; label: string; description: string }[];
+  /** Private keys found in ~/.ssh, for cloning over SSH. The login they give is the machine's own. */
+  sshKeys: { name: string }[];
   agents: { name: string; unavailable: string | null }[];
 };
 
 export type Planned = { ok: true; name: string; path: string; brief: string; stack: string; agent: string } | { ok: false; errors: string[] };
+export type ClonePlan = { ok: true; url: string; name: string; path: string; brief: string; agent: string; key: SshKey | null } | { ok: false; errors: string[] };
 export type OnboardPlan = { ok: true; name: string; path: string; brief: string; agent: string } | { ok: false; errors: string[] };
 
 const NAME = /^[a-z0-9][a-z0-9._-]*$/i;
@@ -128,6 +134,47 @@ export function planOnboard(req: Partial<OnboardRequest>, o: { root: string; exi
   return errors.length ? { ok: false, errors } : { ok: true, name, path, brief, agent };
 }
 
+/**
+ * Check a clone request before anything is fetched: an SSH or https URL, a name for the folder
+ * (from the URL unless given), an existing absolute parent outside any git repo, a free destination
+ * and, when a key is named, one that really is in the SSH folder. A key is picked by file name only,
+ * so the form can never point git at some other file.
+ */
+export function planClone(req: Partial<CloneRequest>, o: { defaultParent: string; existingNames: string[]; keys: SshKey[] }): ClonePlan {
+  const errors: string[] = [];
+  const url = parseRepoUrl(req.url);
+  if (!url.ok) errors.push(url.error);
+  const given = typeof req.name === "string" ? req.name.trim() : "";
+  const name = given || (url.ok ? url.name : "");
+  if (name && !NAME.test(name)) errors.push(given ? "Name the target with letters, digits, dots, dashes or underscores, starting with a letter or digit." : `Name the target: "${name}" is not a usable folder name.`);
+  else if (name && o.existingNames.some((n) => n.toLowerCase() === name.toLowerCase())) errors.push(`The factory already has a target named "${name}". Choose another name.`);
+
+  const brief = typeof req.brief === "string" ? req.brief.trim() : "";
+  if (brief.length > MAX_BRIEF) errors.push(`Keep the description under ${MAX_BRIEF} characters.`);
+  const agent = req.agent ?? "claude";
+  if (!agentNames().includes(agent)) errors.push(`Unknown agent "${agent}".`);
+
+  let key: SshKey | null = null;
+  const keyName = typeof req.sshKey === "string" ? req.sshKey.trim() : "";
+  if (keyName) {
+    key = o.keys.find((k) => k.name === keyName) ?? null;
+    if (!key) errors.push(`There is no SSH key named "${keyName}" in ~/.ssh.`);
+    else if (url.ok && url.transport !== "ssh") errors.push("An SSH key only applies to an SSH URL.");
+  }
+
+  const parent = typeof req.parent === "string" && req.parent.trim() ? req.parent.trim() : o.defaultParent;
+  let path = "";
+  if (!isAbsolute(parent)) errors.push("The location must be an absolute path.");
+  else if (!isDir(parent)) errors.push(`The location ${parent} is not a folder that exists.`);
+  else if (NAME.test(name)) {
+    path = join(resolve(parent), name);
+    const outer = repoAround(path);
+    if (outer) errors.push(`${parent} is inside the git repo at ${outer}. Choose a location outside it.`);
+    else if (existsSync(path) && !detect(path).empty) errors.push(`${path} already has files in it. Choose another name or location, or onboard that folder as an existing repository.`);
+  }
+  return errors.length || !url.ok ? { ok: false, errors } : { ok: true, url: url.url, name, path, brief, agent, key };
+}
+
 /** A skill's instructions without its frontmatter, for a prompt. */
 export function skillText(root: string, skill: string): string {
   const text = readFileSync(join(root, ".agents/skills", skill, "SKILL.md"), "utf8");
@@ -200,7 +247,7 @@ export function bootstrapLoop(agent: string, path: string, root: string): LoopSp
   };
 }
 
-type Job = { view: BootstrapView; proc: AgentProcess | null; stopped: boolean };
+type Job = { view: BootstrapView; proc: AgentProcess | null; stopped: boolean; clone?: { url: string; key: SshKey | null } };
 
 /**
  * Starts a project from nothing: code makes the folder, git repo and starter and proves the gate,
@@ -228,6 +275,10 @@ export class BootstrapService {
       timeoutMs?: number;
       /** Installs and runs the starter's gate. Injected so tests don't hit the package registry. */
       check?: typeof checkScaffold;
+      /** Fetches a repository. Injected so tests don't touch the network. */
+      clone?: typeof cloneRepo;
+      /** Where SSH keys are listed from; the user's ~/.ssh unless a test says otherwise. */
+      sshDir?: string;
     },
   ) {}
 
@@ -236,6 +287,7 @@ export class BootstrapService {
     return {
       parent: this.deps.defaultParent,
       stacks: [{ id: AUTO_STACK, label: "Let the agent choose", description: "It reads your description and picks from the starters below." }, ...STACKS],
+      sshKeys: listSshKeys(this.deps.sshDir).map((k) => ({ name: k.name })),
       agents: agentNames().map((name) => ({ name, unavailable: executor.unavailable?.(agentFor(name)) ?? null })),
     };
   }
@@ -314,6 +366,37 @@ export class BootstrapService {
     return { ok: true, job: view };
   }
 
+  /** Clone a repository from a Git URL, then onboard it like any existing one. */
+  startClone(req: Partial<CloneRequest>): { ok: true; job: BootstrapView } | { ok: false; errors: string[] } {
+    const active = this.#active();
+    const plan = planClone(req, {
+      defaultParent: this.deps.defaultParent,
+      existingNames: [...this.deps.targetNames(), ...active.map((j) => j.view.name)],
+      keys: listSshKeys(this.deps.sshDir),
+    });
+    if (!plan.ok) return plan;
+    const gone = this.deps.executor.unavailable?.(agentFor(plan.agent));
+    if (gone) return { ok: false, errors: [gone] };
+    if (active.some((j) => j.view.path === plan.path)) return { ok: false, errors: [`${plan.path} is already being set up.`] };
+    const view: BootstrapView = {
+      id: randomUUID(), kind: "onboard", name: plan.name, path: plan.path, brief: plan.brief,
+      stack: "", agent: plan.agent, status: "running",
+      steps: [
+        { id: "clone", label: "Clone the repository", state: "pending" },
+        { id: "inspect", label: "Check the repository", state: "pending" },
+        { id: "agent", label: "Agent onboards the repository", state: "pending" },
+        { id: "verify", label: "Check the factory can run it", state: "pending" },
+        { id: "register", label: "Add the target to the factory", state: "pending" },
+      ],
+      activity: [], text: "", error: null, checks: null, usage: null,
+      startedAt: new Date().toISOString(), finishedAt: null,
+    };
+    const job: Job = { view, proc: null, stopped: false, clone: { url: plan.url, key: plan.key } };
+    this.#jobs.set(view.id, job);
+    void this.#run(job).catch((e: Error) => this.#fail(job, `The factory hit a bug: ${e.message}`)).finally(() => this.#changed(view.id));
+    return { ok: true, job: view };
+  }
+
   /** Stop the agent. Earlier steps are quick and not interruptible. */
   stop(id: string): boolean {
     const job = this.#jobs.get(id);
@@ -367,6 +450,25 @@ export class BootstrapService {
         }
         this.#step(job, "checks", "done", made.gate ?? undefined);
       }
+    }
+
+    if (job.clone) {
+      this.#step(job, "clone", "running");
+      const fetched = await (this.deps.clone ?? cloneRepo)(job.clone.url, view.path, { key: job.clone.key });
+      if (!fetched.ok) return this.#fail(job, fetched.error, "clone");
+      this.#step(job, "clone", "done", job.clone.key ? `Signed in with ~/.ssh/${job.clone.key.name}.` : undefined);
+
+      // The same gate a folder on this machine passes: a clean repository root on a branch.
+      this.#step(job, "inspect", "running");
+      const others = this.#active().filter((j) => j.view.id !== view.id);
+      const plan = planOnboard({ path: view.path, name: view.name, brief: view.brief, agent: view.agent }, {
+        root,
+        existingNames: [...this.deps.targetNames(), ...others.map((j) => j.view.name)],
+        existingPaths: [...(this.deps.targetPaths?.() ?? []), ...others.map((j) => j.view.path)],
+      });
+      if (!plan.ok) return this.#fail(job, `The repository was cloned to ${view.path} but cannot be onboarded yet:\n${plan.errors.join("\n")}`, "inspect");
+      view.path = plan.path;
+      this.#step(job, "inspect", "done", "Clean Git repository.");
     }
 
     const agent = agentFor(view.agent);

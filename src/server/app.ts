@@ -222,11 +222,14 @@ export function createApp(config: FactoryConfig, { bus, runner, drainer, trace, 
     if (!bootstrap) return c.json({ errors: ["this server cannot onboard projects"] }, 404);
     const body: unknown = await c.req.json().catch(() => null);
     if (typeof body !== "object" || body === null || Array.isArray(body)) {
-      return c.json({ errors: ['send {"path": "<absolute repository path>", "name": "<optional name>", "brief": "<optional description>", "agent": "claude"}'] }, 400);
+      return c.json({ errors: ['send {"path": "<absolute repository path>" or "url": "<ssh or https Git URL>" (with optional "parent" and "sshKey"), "name": "<optional name>", "brief": "<optional description>", "agent": "claude"}'] }, 400);
     }
     const data = body as Record<string, unknown>;
     const text = (v: unknown) => (typeof v === "string" ? v : undefined);
-    const r = bootstrap.startOnboard({ path: text(data.path), name: text(data.name), brief: text(data.brief), agent: text(data.agent) });
+    // A Git URL means clone first; a path means a folder that is already here.
+    const r = text(data.url)?.trim()
+      ? bootstrap.startClone({ url: text(data.url), name: text(data.name), parent: text(data.parent), sshKey: text(data.sshKey), brief: text(data.brief), agent: text(data.agent) })
+      : bootstrap.startOnboard({ path: text(data.path), name: text(data.name), brief: text(data.brief), agent: text(data.agent) });
     return r.ok ? c.json(r.job, 202) : c.json({ errors: r.errors }, 400);
   });
 
